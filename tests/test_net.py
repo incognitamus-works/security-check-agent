@@ -103,15 +103,66 @@ def test_tricky_urls_through_httpx_never_sent(ctx_factory, url):
     except (OutOfScopeError, httpx.InvalidURL, httpx.UnsupportedProtocol):
         pass
     for r in rec.sent:  # if httpx did send something, it must be in scope and not excluded
-        assert r.url.host in ("shop.test", "api.shop.test")
+        assert r.headers["host"] in ("shop.test", "api.shop.test")
+        assert r.url.host in ("93.184.215.14", "93.184.215.15")  # and to the pinned IP
         assert "delete-all" not in r.url.path.lower()
+
+
+def test_connects_to_pinned_ip_with_name_kept(ctx_factory):
+    ctx = ctx_factory()
+    rec = Recorder()
+
+    async def go():
+        async with make_http_client(ctx, inner=rec.transport()) as c:
+            return await c.get("https://shop.test/a")
+
+    r = run(go())
+    sent = rec.sent[0]
+    assert sent.url.host == "93.184.215.14"
+    assert sent.headers["host"] == "shop.test"
+    assert sent.extensions["sni_hostname"] == "shop.test"  # TLS still verifies the name
+    assert r.request.url.host == "shop.test"  # caller still sees the name
+
+
+def test_dns_rebinding_to_internal_address_blocked(ctx_factory):
+    from tests.conftest import FakeResolver
+
+    ctx = ctx_factory(make_scope(allowed_hosts=["shop.test"]), resolver=FakeResolver({"shop.test": ["10.0.0.5"]}))
+    rec = Recorder()
+
+    async def go():
+        async with make_http_client(ctx, inner=rec.transport()) as c:
+            await c.get("https://shop.test/")
+
+    with pytest.raises(OutOfScopeError, match="internal address"):
+        run(go())
+    assert rec.sent == []
+    assert kinds(ctx) == ["blocked"]
+
+
+def test_pin_survives_dns_change(ctx_factory):
+    from tests.conftest import FakeResolver
+
+    res = FakeResolver()
+    ctx = ctx_factory(resolver=res)
+    rec = Recorder()
+
+    async def go():
+        async with make_http_client(ctx, inner=rec.transport()) as c:
+            await c.get("https://shop.test/1")
+            res.table["shop.test"] = ["169.254.169.254"]  # attacker re-points DNS mid-run
+            await c.get("https://shop.test/2")
+
+    run(go())
+    assert [r.url.host for r in rec.sent] == ["93.184.215.14", "93.184.215.14"]
+    assert res.calls == ["shop.test"]
 
 
 def test_redirect_out_of_scope_is_blocked_at_the_hop(ctx_factory):
     ctx = ctx_factory()
 
     def handler(request):
-        if request.url.host == "shop.test":
+        if request.headers["host"] == "shop.test":
             return httpx.Response(302, headers={"Location": "https://evil.test/steal"})
         return httpx.Response(200)
 
@@ -123,7 +174,7 @@ def test_redirect_out_of_scope_is_blocked_at_the_hop(ctx_factory):
 
     with pytest.raises(OutOfScopeError, match="evil.test"):
         run(go())
-    assert [str(r.url) for r in rec.sent] == ["https://shop.test/go"]
+    assert [(r.headers["host"], r.url.path) for r in rec.sent] == [("shop.test", "/go")]
     events = ctx.audit.events(ctx.run_id)
     assert [e["kind"] for e in events[1:]] == ["request", "response", "blocked"]
     assert events[-1]["check_id"] == "C7.5"  # attribution survives the redirect hop

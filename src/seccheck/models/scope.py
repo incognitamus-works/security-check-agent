@@ -180,6 +180,11 @@ class Scope(_Strict):
     environment: Environment
     authorization: Authorization
     allowed_hosts: list[str] = Field(min_length=1)
+    allow_internal_addresses: bool = Field(
+        default=False,
+        description="Allow allowed_hosts to resolve to private/loopback/link-local IPs "
+        "(staging on a private network). Off by default against DNS rebinding.",
+    )
     excluded_paths: list[str] = Field(default_factory=list)
     test_accounts: list[TestAccount] = Field(default_factory=list)
     payments: Payments | None = None
@@ -299,6 +304,8 @@ def scope_problems(scope: Scope, today: date | None = None, env: Mapping[str, st
             p.warnings.append(f"limits.rps={scope.limits.rps:g} is high for production; 5 or less is recommended")
         if urlsplit(scope.target).scheme != "https":
             p.warnings.append("production target is not https")
+        if scope.allow_internal_addresses:
+            p.warnings.append("allow_internal_addresses is on for production; DNS-rebinding protection is relaxed")
 
     if not scope.test_accounts:
         p.warnings.append("no test_accounts: login, access-control and purchase checks will be not applicable")

@@ -1,0 +1,69 @@
+# SecurityCheck Agent
+
+An agent that audits a website **you own or are authorized in writing to test**, looking for vulnerabilities and business-logic abuse that could take the site down, leak data, or cost the owner money or customers.
+
+> **Authorized, defensive use only.** This tool exists to help site owners find and fix weaknesses. It refuses to run without a scope file naming the owner's written authorization, and scope limits are enforced in code, not by prompt. Testing systems you are not authorized to test is illegal in most countries. Don't.
+
+**Status:** early development. The safety core is built; the agent does not scan anything yet. See [PLAN.md](PLAN.md) for the full design and build steps.
+
+| Step | What | State |
+|------|------|-------|
+| B0 | Project, scope-file schema, `seccheck validate` | Done |
+| B1 | Safety core: scope guard, rate limit, budget, kill switch, audit log | Done |
+| B2 | Scoping proxy, DNS pinning, scoped headless browser | Done (scanner wiring finished in B8) |
+| B3+ | Do-no-harm gate, test lab, recon, orchestrator, check modules, reports | Planned |
+
+## How it stays safe
+
+The full rules are in [PLAN.md §0–1](PLAN.md). In short:
+
+- **Scope file required (R1).** `scope.yaml` lists allowed hosts, excluded paths, and the owner's authorization reference and expiry. No valid scope, no run.
+- **One enforcement path.** Every request goes through: kill switch → scope guard → DNS pin → budget → rate limit → audit log → send. Redirects are re-checked at every hop.
+- **Tools can't wander off.** The browser and external scanners go through a local scoping proxy that applies the same rules; off-scope requests get a 403 and never reach the network. Each host's IP is pinned for the run, so DNS can't be re-pointed at internal systems mid-run.
+- **Staging vs production (R2).** Production gets passive and low-impact checks only. Real purchases on production need a separate, capped owner approval (R7) and are refunded at the end.
+- **Do no harm (P2/R8).** Anything that could damage the site, its data or real users is not sent on the agent's own judgment: it asks the operator, or skips and reports why.
+- **Full audit log (R6).** Append-only record of every request sent or refused.
+- **Credentials stay out of files.** Test-account credentials come from environment variables, never from `scope.yaml` or reports.
+
+## Quick start
+
+Requires Python 3.12+.
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python -m pip install -e ".[dev]"
+.venv\Scripts\python -m playwright install chromium
+```
+
+Validate a scope file and list the checks:
+
+```powershell
+.venv\Scripts\seccheck validate examples\scope.staging.example.yaml
+.venv\Scripts\seccheck checks C4
+```
+
+Run the tests:
+
+```powershell
+.venv\Scripts\python -m pytest -q
+```
+
+Copy an example from [`examples/`](examples/) to `scope.yaml` to write your own. Real scope files are git-ignored.
+
+## Layout
+
+```
+src/seccheck/
+  models/   scope.yaml schema, check catalog (86 checks), findings
+  safety/   scope guard, DNS pinning, rate limit, budget, kill switch, audit log,
+            scoped HTTP/TCP, scoping proxy
+  tools/    scoped headless browser, external scanner settings
+  cli.py    seccheck command
+examples/   example scope files
+tests/
+PLAN.md     design, rules, check list, build steps
+```
+
+## License
+
+[MIT](LICENSE)
