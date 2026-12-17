@@ -1,0 +1,50 @@
+# SecurityCheck test lab (build step B4).
+#
+# Deliberately vulnerable applications. Every port is published on 127.0.0.1
+# only, so nothing here is reachable from your network. Do not change that.
+#
+#   seccheck lab up       start, wait until ready, create test accounts
+#   seccheck lab status   what is up
+#   seccheck lab down     stop and remove
+#
+# Inside the lab network, targets reach the callback server as http://callback:8000
+# and send mail to Mailpit on mailpit:1025.
+
+name: seccheck-lab
+
+services:
+  juice-shop:
+    image: bkimminich/juice-shop:v17.3.0
+    ports: ["127.0.0.1:3000:3000"]
+    restart: unless-stopped
+
+  dvwa:
+    image: ghcr.io/digininja/dvwa:latest
+    environment:
+      DB_SERVER: dvwa-db
+    depends_on: [dvwa-db]
+    ports: ["127.0.0.1:4280:80"]
+    restart: unless-stopped
+
+  dvwa-db:
+    image: docker.io/library/mariadb:10.11
+    environment:
+      MYSQL_ROOT_PASSWORD: dvwa
+      MYSQL_DATABASE: dvwa
+      MYSQL_USER: dvwa
+      MYSQL_PASSWORD: p@ssw0rd   # DVWA's built-in default; lab only
+    restart: unless-stopped
+
+  callback:
+    image: python:3.12-slim
+    command: ["python", "/app/callback.py", "--host", "0.0.0.0", "--port", "8000"]
+    volumes: ["../src/seccheck/lab/callback.py:/app/callback.py:ro"]
+    ports: ["127.0.0.1:8099:8000"]
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports:
+      - "127.0.0.1:8025:8025"   # web UI and API
+      - "127.0.0.1:1025:1025"   # SMTP
+    restart: unless-stopped

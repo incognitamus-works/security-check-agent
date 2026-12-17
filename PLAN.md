@@ -234,7 +234,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B1 | **Safety core:** scope guard (HTTP + raw TCP), rate limit and budget (R5), kill switch, audit log in SQLite (R6) | A request outside scope is blocked in code, and every request is logged | Done |
 | B2 | **Scoping proxy (R10):** httpx, Playwright, nuclei and ZAP routed through it | Tests show each tool's out-of-scope traffic is blocked and logged | Done for httpx, TCP and Playwright (real Chromium); nuclei/ZAP verified in B8 once installed |
 | B3 | **Do-no-harm gate (R8) + applicability (R9):** safe/doubtful/unsafe classification, approval prompt, `on_doubtful` modes, skip log with reasons | Doubtful pauses; declined is skipped and logged; unsafe is never sent | Done |
-| B4 | **Test lab:** OWASP Juice Shop + DVWA in Docker, callback server (C5.4 / blind checks), test inbox (C2.4, C6.5), test accounts (2 users + admin) | Local targets up, with a `scope.yaml` for each | |
+| B4 | **Test lab:** OWASP Juice Shop + DVWA in Docker, callback server (C5.4 / blind checks), test inbox (C2.4, C6.5), test accounts (2 users + admin) | Local targets up, with a `scope.yaml` for each | Done |
 | B5 | **Evidence store (A5)** with redaction at capture (R12) | Saved evidence contains no tokens, cookies or PII | |
 | B6 | **Recon (A2):** crawler, forms, JS endpoints, auth and checkout flows → site map | Juice Shop's site map lists its login, basket and API endpoints | |
 | B7 | **Orchestrator loop (A1):** plan from site map, run modules, chain findings, verify by re-running each finding; R11 handling | Runs end to end on Juice Shop with no modules and gives a "not applicable" list | |
@@ -266,6 +266,13 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - Gated requests through the browser are refused by the proxy (403) rather than inside Playwright's route, so the page sees a 403 instead of a network error.
 - The console approval prompt times out after 5 minutes (no answer = skipped). Not yet configurable in `scope.yaml`.
 - `plan_checks` takes the features recon found (`SiteFacts`); recon (B6) fills it in, and a `seccheck plan` command can come with B7.
+
+**Carried forward from B4:**
+- The lab containers can reach the internet, so a real SSRF in Juice Shop could fetch outside the lab. Our own payloads only point at the callback server; an egress-blocked network for the targets can come with C5.4 (B14).
+- The callback server only records HTTP. Blind checks that need DNS callbacks (out-of-band XXE, some SSRF filters) need a DNS listener; add it with B14 if a check needs it. For production runs the callback has to be a public server the owner agrees to; that is a scope setting (`callback.url`) and not built yet.
+- Juice Shop doesn't send email and DVWA has no mail features, so the test inbox is only exercised against Mailpit itself until a lab target that mails is added (B10/B14).
+
+**Decided in B4:** lab = Juice Shop (pinned version) + DVWA + mariadb + own stdlib callback server + Mailpit, all on 127.0.0.1. `scope.yaml` gains optional `callback` (URL the target sees, plus the agent's hits API) and `test_inbox` (Mailpit-style API and mail domain). Lab credentials live only in `lab/.env.lab`; `seccheck validate --env-file` reads it.
 
 **Decided in B3:** state-changing requests (any method but GET/HEAD/OPTIONS, a URL with words like delete/cancel/refund, or a TCP probe that sends bytes) are refused by the network layer unless the gate issued a single-use, expiring permit for that exact request. Unknown ownership or reversibility counts as the cautious answer. A broken or closed approval prompt counts as "no".
 

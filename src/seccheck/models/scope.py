@@ -144,6 +144,41 @@ class ProductionPurchases(_Strict):
         return self
 
 
+def _http_url(v: str) -> str:
+    parts = urlsplit(v)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"{v!r} must be an http(s) URL")
+    if parts.username or parts.password:
+        raise ValueError("URL must not contain credentials")
+    return v.rstrip("/")
+
+
+class Callback(_Strict):
+    """Callback server for blind checks (C5.4 SSRF etc.). Ours, never the target's."""
+
+    url: str = Field(description="Base URL as the *target* reaches it, put into payloads.")
+    api_url: str = Field(description="Base URL the agent reads hits from.")
+
+    @field_validator("url", "api_url")
+    @classmethod
+    def _urls(cls, v: str) -> str:
+        return _http_url(v)
+
+
+class TestInbox(_Strict):
+    """Mail inbox the test accounts use (C2.4, C5.8, C6.5). Mailpit API in the lab."""
+
+    __test__ = False
+
+    api_url: str
+    domain: NonEmptyStr = Field(description="Mail domain of the test addresses, e.g. lab.test.")
+
+    @field_validator("api_url")
+    @classmethod
+    def _url(cls, v: str) -> str:
+        return _http_url(v)
+
+
 class Limits(_Strict):
     """R5: enforced by the HTTP layer."""
 
@@ -194,6 +229,8 @@ class Scope(_Strict):
     on_doubtful: Literal["ask", "skip", "pre_approved"] = "ask"
     pre_approved_checks: list[str] = Field(default_factory=list)
     config_review: Literal["ask", "skip", "via_access"] = "ask"
+    callback: Callback | None = None
+    test_inbox: TestInbox | None = None
 
     @field_validator("target")
     @classmethod

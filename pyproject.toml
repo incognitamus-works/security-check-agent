@@ -27,5 +27,8 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["browser: needs Playwright's Chromium (python -m playwright install chromium)"]
+markers = [
+    "browser: needs Playwright's Chromium (python -m playwright install chromium)",
+    "lab: needs the running test lab (seccheck lab up); skipped otherwise",
+]
 filterwarnings = ["ignore::DeprecationWarning:ldap3.*"]  # mitmproxy dependency, not ours
