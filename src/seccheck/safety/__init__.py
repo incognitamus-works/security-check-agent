@@ -1,26 +1,58 @@
-"""Safety core (build step B1): scope guard, limits, kill switch, audit log, scoped network access."""
+"""Safety core: scope guard, limits, kill switch, audit log, scoped network access (B1-B2), do-no-harm gate (B3)."""
 
 from seccheck.safety.audit import AuditLog, redact_url
 from seccheck.safety.context import SafetyContext, new_run_id
-from seccheck.safety.errors import BudgetExceededError, OutOfScopeError, RunStoppedError, SafetyError
+from seccheck.safety.errors import (
+    BudgetExceededError,
+    OutOfScopeError,
+    RunStoppedError,
+    SafetyError,
+    UngatedActionError,
+)
+from seccheck.safety.gate import (
+    ApprovalAnswer,
+    ApprovalRequest,
+    CallbackApprover,
+    ConsoleApprover,
+    GateDecision,
+    HarmGate,
+    NoApprover,
+    SkipRecord,
+)
 from seccheck.safety.guard import Decision, ScopeGuard, normalize_path
+from seccheck.safety.harm import ActionIntent, Effect, Harm, classify
 from seccheck.safety.limits import Budget, KillSwitch, RateLimiter
 from seccheck.safety.net import GuardedTransport, ScopedTcp, make_http_client, tag
+from seccheck.safety.permits import PermitBook
 
 __all__ = [
+    "ActionIntent",
+    "ApprovalAnswer",
+    "ApprovalRequest",
     "AuditLog",
     "Budget",
     "BudgetExceededError",
+    "CallbackApprover",
+    "ConsoleApprover",
     "Decision",
+    "Effect",
+    "GateDecision",
     "GuardedTransport",
+    "Harm",
+    "HarmGate",
     "KillSwitch",
+    "NoApprover",
     "OutOfScopeError",
+    "PermitBook",
     "RateLimiter",
     "RunStoppedError",
     "SafetyContext",
     "SafetyError",
     "ScopeGuard",
     "ScopedTcp",
+    "SkipRecord",
+    "UngatedActionError",
+    "classify",
     "make_http_client",
     "new_run_id",
     "normalize_path",

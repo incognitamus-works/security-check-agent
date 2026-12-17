@@ -14,6 +14,7 @@ from seccheck.safety.audit import AuditLog
 from seccheck.safety.dns import AddressPinner, Resolver
 from seccheck.safety.guard import ScopeGuard
 from seccheck.safety.limits import Budget, Clock, KillSwitch, RateLimiter, Sleep
+from seccheck.safety.permits import PermitBook
 
 
 def new_run_id() -> str:
@@ -31,6 +32,7 @@ class SafetyContext:
     kill: KillSwitch
     audit: AuditLog
     pinner: AddressPinner
+    permits: PermitBook
 
     @classmethod
     def create(
@@ -58,6 +60,7 @@ class SafetyContext:
             kill=KillSwitch(stop_file=run_dir / "STOP"),
             audit=audit,
             pinner=AddressPinner(scope, resolver),
+            permits=PermitBook(clock=clock),
         )
 
     @property

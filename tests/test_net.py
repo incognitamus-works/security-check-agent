@@ -12,7 +12,16 @@ from seccheck.safety import (
     make_http_client,
     tag,
 )
+from seccheck.safety import ActionIntent, HarmGate
 from tests.conftest import make_scope
+
+
+async def permit(ctx, check_id: str, url: str) -> None:
+    """Cleanup (refund/cancel of our own test order) is a write, so it goes through the gate like any other."""
+    d = await HarmGate(ctx).authorize(
+        ActionIntent(check_id, "POST", url, what="Undo our own test order", own_test_data=True, reversible=True)
+    )
+    assert d.allowed
 
 
 class Recorder:
@@ -209,6 +218,7 @@ def test_budget_refuses_then_cleanup_still_goes(ctx_factory):
             await c.get("https://shop.test/2")
             with pytest.raises(BudgetExceededError):
                 await c.get("https://shop.test/3")
+            await permit(ctx, "C4.7", "https://shop.test/refund")
             await c.post("https://shop.test/refund", extensions=tag("C4.7", cleanup=True))
 
     run(go())
@@ -226,7 +236,9 @@ def test_kill_switch_stops_requests_but_not_cleanup(ctx_factory):
             (ctx.run_dir / "STOP").touch()
             with pytest.raises(RunStoppedError):
                 await c.get("https://shop.test/2")
+            await permit(ctx, "C4.14", "https://shop.test/cancel")
             await c.post("https://shop.test/cancel", extensions=tag("C4.14", cleanup=True))
+            await permit(ctx, "C4.14", "https://evil.test/cancel")
             with pytest.raises(OutOfScopeError):  # cleanup is still scope-checked
                 await c.post("https://evil.test/cancel", extensions=tag("C4.14", cleanup=True))
 
@@ -292,10 +304,11 @@ def test_tcp_probe_reads_banner_and_logs(ctx_factory):
 
         server = await asyncio.start_server(serve, "127.0.0.1", port)
         async with server:
+            await HarmGate(ctx).authorize(ActionIntent("C1.8", "TCP", f"tcp://127.0.0.1:{port}", what="Send PING"))
             return await ScopedTcp(ctx).probe("127.0.0.1", port, check_id="C1.8", payload=b"PING\r\n")
 
     assert run(go()) == b"+OK banner\r\n"
-    req, resp = ctx.audit.events(ctx.run_id)[1:]
+    req, resp = [e for e in ctx.audit.events(ctx.run_id) if e["kind"] in ("request", "response")]
     assert (req["kind"], req["target"], resp["bytes"]) == ("request", f"tcp://127.0.0.1:{port}", 12)
 
 
