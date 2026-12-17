@@ -13,7 +13,8 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B2 | Scoping proxy, DNS pinning, scoped headless browser | Done (scanner wiring finished in B8) |
 | B3 | Do-no-harm gate (safe / doubtful / unsafe, approval prompt, skip log) and applicability planner | Done |
 | B4 | Test lab: Juice Shop, DVWA, callback server, test inbox, test accounts | Done |
-| B5+ | Evidence store, recon, orchestrator, check modules, reports | Planned |
+| B5 | Evidence store with redaction at capture (no tokens, cookies or PII on disk), `seccheck evidence verify` | Done |
+| B6+ | Recon, orchestrator, check modules, reports | Planned |
 
 ## How it stays safe
 
@@ -26,6 +27,7 @@ The full rules are in [PLAN.md §0–1](PLAN.md). In short:
 - **Do no harm (P2/R8).** Anything that could damage the site, its data or real users is not sent on the agent's own judgment: it asks the operator, or skips and reports why. Unsafe actions are never sent. The network layer refuses any state-changing request the gate hasn't issued a permit for.
 - **Only what applies (P1/R9).** After recon, each check runs only if the site has what it needs; the rest are listed as not applicable, disabled or blocked by tier, each with a reason.
 - **Full audit log (R6).** Append-only record of every request sent or refused.
+- **Redaction at capture (R12).** Evidence is scrubbed of cookies, auth headers, tokens, passwords and PII before it is written, not just when the report is made.
 - **Credentials stay out of files.** Test-account credentials come from environment variables, never from `scope.yaml` or reports.
 
 ## Quick start
