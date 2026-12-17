@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from seccheck.models.scope import Scope
 from seccheck.safety.audit import AuditLog
+from seccheck.safety.dns import AddressPinner, Resolver
 from seccheck.safety.guard import ScopeGuard
 from seccheck.safety.limits import Budget, Clock, KillSwitch, RateLimiter, Sleep
 
@@ -29,6 +30,7 @@ class SafetyContext:
     budget: Budget
     kill: KillSwitch
     audit: AuditLog
+    pinner: AddressPinner
 
     @classmethod
     def create(
@@ -39,6 +41,7 @@ class SafetyContext:
         run_id: str | None = None,
         clock: Clock = time.monotonic,
         sleep: Sleep = asyncio.sleep,
+        resolver: Resolver | None = None,
     ) -> SafetyContext:
         run_id = run_id or new_run_id()
         run_dir = Path(runs_dir) / run_id
@@ -54,6 +57,7 @@ class SafetyContext:
             budget=Budget(scope.limits, clock=clock),
             kill=KillSwitch(stop_file=run_dir / "STOP"),
             audit=audit,
+            pinner=AddressPinner(scope, resolver),
         )
 
     @property

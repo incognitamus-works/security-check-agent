@@ -232,7 +232,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 |------|-------------|-----------|--------|
 | B0 | Repo, Python 3.12 project, Pydantic models for `scope.yaml`, findings, check metadata; `seccheck validate` | A good scope file is accepted and a bad one rejected with clear errors | Done |
 | B1 | **Safety core:** scope guard (HTTP + raw TCP), rate limit and budget (R5), kill switch, audit log in SQLite (R6) | A request outside scope is blocked in code, and every request is logged | Done |
-| B2 | **Scoping proxy (R10):** httpx, Playwright, nuclei and ZAP routed through it | Tests show each tool's out-of-scope traffic is blocked and logged | |
+| B2 | **Scoping proxy (R10):** httpx, Playwright, nuclei and ZAP routed through it | Tests show each tool's out-of-scope traffic is blocked and logged | Done for httpx, TCP and Playwright (real Chromium); nuclei/ZAP verified in B8 once installed |
 | B3 | **Do-no-harm gate (R8) + applicability (R9):** safe/doubtful/unsafe classification, approval prompt, `on_doubtful` modes, skip log with reasons | Doubtful pauses; declined is skipped and logged; unsafe is never sent | |
 | B4 | **Test lab:** OWASP Juice Shop + DVWA in Docker, callback server (C5.4 / blind checks), test inbox (C2.4, C6.5), test accounts (2 users + admin) | Local targets up, with a `scope.yaml` for each | |
 | B5 | **Evidence store (A5)** with redaction at capture (R12) | Saved evidence contains no tokens, cookies or PII | |
@@ -252,10 +252,17 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 
 **Carried forward from B1:**
 - C4.4 race tests need parallel bursts, which the global rate limiter spaces out. B12 adds a separate, explicitly capped burst allowance rather than loosening R5.
-- An allowed host whose DNS points at an internal address (DNS rebinding) is not yet checked. Decide in B2 whether the proxy pins resolved IPs per host.
+- ~~DNS rebinding~~ Resolved in B2: each host is resolved once per run and pinned on all three paths (httpx, TCP, proxy). Internal addresses are refused unless the host is `localhost`, an IP listed in `allowed_hosts`, or `allow_internal_addresses: true`.
 - The audit log is append-only inside SQLite, but someone with file access can still edit it. A hash chain or off-machine copy can come with the reporter (B9).
 
-**Open decisions:** which Claude model runs the orchestrator; scoping proxy = mitmproxy (leaning) or custom; whether third-party requests during browsing (CDNs, analytics) are blocked or allowed-but-only-observed.
+**Carried forward from B2:**
+- nuclei and ZAP aren't installed yet. `nuclei_args` sets the proxy and turns off interactsh, update checks and non-HTTP templates; B8 runs both scanners in Docker on a network whose only exit is the proxy, adds ZAP's upstream-proxy settings for the installed version, and tests that their off-scope traffic is refused.
+- WebSocket upgrades are scope-checked, but individual WebSocket messages aren't counted against the budget. Revisit with C9.3.
+- The browser ignores TLS errors because the proxy re-signs traffic; the proxy itself verifies the target's real certificate (tested). Tools that can verify should trust the per-run CA (`ScopingProxy.ca_cert`) instead.
+
+**Decided in B2:** scoping proxy = mitmproxy, in-process, HTTPS interception with a per-run CA. Third-party requests during browsing are **blocked and logged**; the log doubles as the C7.6 third-party inventory.
+
+**Open decisions:** which Claude model runs the orchestrator.
 
 ---
 
@@ -280,6 +287,7 @@ authorization:
   reference: "signed-permission-2026-12-16.pdf"
   valid_until: 2027-01-31
 allowed_hosts: [staging.example.com, api.staging.example.com]
+allow_internal_addresses: false  # true only for staging on a private network (DNS-rebinding protection)
 excluded_paths: [/admin/delete-all, /logout]
 test_accounts:
   - { role: user,  username_env: SC_USER1, password_env: SC_PASS1 }

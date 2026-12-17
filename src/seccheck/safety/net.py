@@ -66,6 +66,23 @@ class GuardedTransport(httpx.AsyncBaseTransport):
             ctx.audit.event(ctx.run_id, "blocked", **where, detail=decision.reason)
             raise OutOfScopeError(f"{request.method} {redact_url(url)}: {decision.reason}")
 
+        host = u.host
+        try:
+            ip = await ctx.pinner.pin(host)
+        except OutOfScopeError as e:
+            ctx.audit.event(ctx.run_id, "blocked", **where, detail=str(e))
+            raise
+        # Connect to the pinned IP; Host header and TLS SNI/certificate checks stay on the name.
+        # A copy goes to the network so httpx still resolves relative redirects against the name.
+        outgoing = request
+        if ip != host:
+            ext = dict(request.extensions)
+            if u.scheme == "https":
+                ext["sni_hostname"] = host
+            outgoing = httpx.Request(
+                request.method, u.copy_with(host=ip), headers=request.headers, stream=request.stream, extensions=ext
+            )
+
         try:
             ctx.budget.acquire(cleanup=cleanup)
         except BudgetExceededError as e:
@@ -79,10 +96,10 @@ class GuardedTransport(httpx.AsyncBaseTransport):
             ctx.audit.event(ctx.run_id, "refused_stopped", **where, detail=str(e))
             raise
 
-        req_id = ctx.audit.event(ctx.run_id, "request", **where, detail={"cleanup": cleanup} if cleanup else None)
+        req_id = ctx.audit.event(ctx.run_id, "request", **where, detail={"ip": ip, **({"cleanup": True} if cleanup else {})})
         t0 = time.perf_counter()
         try:
-            response = await self._inner.handle_async_request(request)
+            response = await self._inner.handle_async_request(outgoing)
         except Exception as e:
             ctx.audit.event(
                 ctx.run_id, "error", **where, ref_id=req_id,
@@ -153,17 +170,24 @@ class ScopedTcp:
             ctx.audit.event(ctx.run_id, "blocked", **where, detail=decision.reason)
             raise OutOfScopeError(f"tcp://{host}:{port}: {decision.reason}")
         try:
+            ip = await ctx.pinner.pin(host)
+        except OutOfScopeError as e:
+            ctx.audit.event(ctx.run_id, "blocked", **where, detail=str(e))
+            raise
+        try:
             ctx.budget.acquire()
         except BudgetExceededError as e:
             ctx.audit.event(ctx.run_id, "refused_budget", **where, detail=str(e))
             raise
         await ctx.limiter.wait()
 
-        req_id = ctx.audit.event(ctx.run_id, "request", **where, detail={"payload_bytes": len(payload or b"")})
+        req_id = ctx.audit.event(
+            ctx.run_id, "request", **where, detail={"ip": ip, "payload_bytes": len(payload or b"")}
+        )
         t0 = time.perf_counter()
         writer = None
         try:
-            reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
+            reader, writer = await asyncio.wait_for(asyncio.open_connection(ip, port), timeout)
             if payload:
                 writer.write(payload)
                 await writer.drain()
