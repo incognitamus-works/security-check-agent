@@ -1,0 +1,23 @@
+# Lab scope: DVWA on this machine (lab/docker-compose.yml).
+# Credentials come from lab/.env.lab, written by `seccheck lab setup`:
+#   seccheck validate lab/scope.dvwa.yaml --env-file lab/.env.lab
+target: http://127.0.0.1:4280
+environment: staging
+authorization:
+  owner: "Lab: deliberately vulnerable app on this machine"
+  reference: "lab/docker-compose.yml (DVWA, local only)"
+  valid_until: 2027-12-31
+allowed_hosts: [127.0.0.1]
+excluded_paths:
+  - /setup.php      # resets the whole database
+  - /logout.php     # would end the session mid-check
+  - /security.php   # changes DVWA's difficulty level for everyone
+test_accounts:
+  - { role: user,  username_env: SC_DVWA_USER1, password_env: SC_DVWA_PASS1 }
+  - { role: user,  username_env: SC_DVWA_USER2, password_env: SC_DVWA_PASS2 }
+  - { role: admin, username_env: SC_DVWA_ADMIN, password_env: SC_DVWA_ADMINPASS }
+limits: { rps: 20, max_requests: 20000, max_runtime_min: 120 }
+on_doubtful: ask
+config_review: skip
+callback: { url: "http://callback:8000", api_url: "http://127.0.0.1:8099" }
+test_inbox: { api_url: "http://127.0.0.1:8025", domain: lab.test }

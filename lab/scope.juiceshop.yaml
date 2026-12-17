@@ -1,0 +1,21 @@
+# Lab scope: OWASP Juice Shop on this machine (lab/docker-compose.yml).
+# Credentials come from lab/.env.lab, written by `seccheck lab setup`:
+#   seccheck validate lab/scope.juiceshop.yaml --env-file lab/.env.lab
+target: http://127.0.0.1:3000
+environment: staging
+authorization:
+  owner: "Lab: deliberately vulnerable app on this machine"
+  reference: "lab/docker-compose.yml (OWASP Juice Shop, local only)"
+  valid_until: 2027-12-31
+allowed_hosts: [127.0.0.1]
+excluded_paths: []
+test_accounts:
+  - { role: user,  username_env: SC_JS_USER1, password_env: SC_JS_PASS1 }
+  - { role: user,  username_env: SC_JS_USER2, password_env: SC_JS_PASS2 }
+  - { role: admin, username_env: SC_JS_ADMIN, password_env: SC_JS_ADMINPASS }
+payments: { provider: juice-shop-internal, mode: test }
+limits: { rps: 20, max_requests: 20000, max_runtime_min: 120 }
+on_doubtful: ask
+config_review: skip
+callback: { url: "http://callback:8000", api_url: "http://127.0.0.1:8099" }
+test_inbox: { api_url: "http://127.0.0.1:8025", domain: lab.test }

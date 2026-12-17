@@ -12,7 +12,8 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B1 | Safety core: scope guard, rate limit, budget, kill switch, audit log | Done |
 | B2 | Scoping proxy, DNS pinning, scoped headless browser | Done (scanner wiring finished in B8) |
 | B3 | Do-no-harm gate (safe / doubtful / unsafe, approval prompt, skip log) and applicability planner | Done |
-| B4+ | Test lab, recon, orchestrator, check modules, reports | Planned |
+| B4 | Test lab: Juice Shop, DVWA, callback server, test inbox, test accounts | Done |
+| B5+ | Evidence store, recon, orchestrator, check modules, reports | Planned |
 
 ## How it stays safe
 
@@ -50,6 +51,15 @@ Run the tests:
 .venv\Scripts\python -m pytest -q
 ```
 
+Start the local test lab (Docker, 127.0.0.1 only) and check its scope:
+
+```powershell
+.venv\Scripts\seccheck lab up
+.venv\Scripts\seccheck validate lab\scope.juiceshop.yaml --env-file lab\.env.lab
+```
+
+See [lab/README.md](lab/README.md).
+
 Copy an example from [`examples/`](examples/) to `scope.yaml` to write your own. Real scope files are git-ignored.
 
 ## Layout
@@ -60,9 +70,11 @@ src/seccheck/
   safety/   scope guard, DNS pinning, rate limit, budget, kill switch, audit log,
             scoped HTTP/TCP, scoping proxy, do-no-harm gate and permits
   checks/   applicability planner (preconditions for every check)
+  lab/      callback server, test inbox client, lab account setup
   tools/    scoped headless browser, external scanner settings
   cli.py    seccheck command
 examples/   example scope files
+lab/        Docker test lab and its scope files
 tests/
 PLAN.md     design, rules, check list, build steps
 ```
