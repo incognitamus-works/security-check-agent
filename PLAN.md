@@ -235,7 +235,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B2 | **Scoping proxy (R10):** httpx, Playwright, nuclei and ZAP routed through it | Tests show each tool's out-of-scope traffic is blocked and logged | Done for httpx, TCP and Playwright (real Chromium); nuclei/ZAP verified in B8 once installed |
 | B3 | **Do-no-harm gate (R8) + applicability (R9):** safe/doubtful/unsafe classification, approval prompt, `on_doubtful` modes, skip log with reasons | Doubtful pauses; declined is skipped and logged; unsafe is never sent | Done |
 | B4 | **Test lab:** OWASP Juice Shop + DVWA in Docker, callback server (C5.4 / blind checks), test inbox (C2.4, C6.5), test accounts (2 users + admin) | Local targets up, with a `scope.yaml` for each | Done |
-| B5 | **Evidence store (A5)** with redaction at capture (R12) | Saved evidence contains no tokens, cookies or PII | |
+| B5 | **Evidence store (A5)** with redaction at capture (R12) | Saved evidence contains no tokens, cookies or PII | Done |
 | B6 | **Recon (A2):** crawler, forms, JS endpoints, auth and checkout flows → site map | Juice Shop's site map lists its login, basket and API endpoints | |
 | B7 | **Orchestrator loop (A1):** plan from site map, run modules, chain findings, verify by re-running each finding; R11 handling | Runs end to end on Juice Shop with no modules and gives a "not applicable" list | |
 | B8 | **First modules:** C1, C7, C8.4, C8.5 (passive, production-safe) + nuclei wrapper | Finds Juice Shop's exposed files and missing headers | |
@@ -271,6 +271,15 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - The lab containers can reach the internet, so a real SSRF in Juice Shop could fetch outside the lab. Our own payloads only point at the callback server; an egress-blocked network for the targets can come with C5.4 (B14).
 - The callback server only records HTTP. Blind checks that need DNS callbacks (out-of-band XXE, some SSRF filters) need a DNS listener; add it with B14 if a check needs it. For production runs the callback has to be a public server the owner agrees to; that is a scope setting (`callback.url`) and not built yet.
 - Juice Shop doesn't send email and DVWA has no mail features, so the test inbox is only exercised against Mailpit itself until a lab target that mails is added (B10/B14).
+
+**Carried forward from B5:**
+- Screenshots are masked element by element (text the redactor would change, password fields, iframes). Secrets drawn inside images or canvases can't be detected; modules should screenshot only what a finding needs.
+- A value the redactor learns mid-run (e.g. a session cookie from `Set-Cookie`) is scrubbed from everything saved *after* it was learned. Text saved before then only goes through the pattern rules, because the store is append-only. In practice cookies are set before they are used, so this mostly matters if evidence is saved out of order.
+- `verify_evidence` / `seccheck evidence verify` re-scans saved evidence with the pattern rules and the scope's credentials. It can't see values the run learned (those exist only in memory), so it is a safety net, not proof.
+- Non-text bodies (images, archives, PDFs) are kept only as size + SHA-256, because they can't be redacted. A finding about a leaked file has to describe its contents in a redacted note.
+- Gate permits still match method + URL, not the body (from B3). The evidence store doesn't need body matching, so this stays open until a module needs it.
+
+**Decided in B5:** evidence = one append-only SQLite file per run (`runs/<id>/evidence.sqlite`) plus `evidence/E<n>.png` screenshots; ids are `E<n>`. All saving goes through `EvidenceStore.record_*`, which redacts first; there is no unredacted write path. Placeholders are `[REDACTED:<kind>#<tag>]`, where the tag is an HMAC under a per-run in-memory key, so equal values can be matched up within a run but not recovered from disk. Redaction leans towards over-redacting (e.g. every cookie value, any field named like a secret). httpx responses carry their audit "request" id (`seccheck.audit_id`) and proxy flows theirs, so each piece of evidence links back to the audit log.
 
 **Decided in B4:** lab = Juice Shop (pinned version) + DVWA + mariadb + own stdlib callback server + Mailpit, all on 127.0.0.1. `scope.yaml` gains optional `callback` (URL the target sees, plus the agent's hits API) and `test_inbox` (Mailpit-style API and mail domain). Lab credentials live only in `lab/.env.lab`; `seccheck validate --env-file` reads it.
 

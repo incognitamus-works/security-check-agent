@@ -1,4 +1,4 @@
-"""seccheck command line: `validate`, `checks`, and `lab` (the local test lab, B4)."""
+"""seccheck command line: `validate`, `checks`, `lab` (the local test lab, B4) and `evidence` (B5)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from seccheck.models.scope import ScopeError, load_scope, scope_problems
 app = typer.Typer(add_completion=False, help="Authorized website security audit agent (defensive use only).")
 lab_app = typer.Typer(add_completion=False, help="Local test lab: Juice Shop, DVWA, callback server, test inbox.")
 app.add_typer(lab_app, name="lab")
+evidence_app = typer.Typer(add_completion=False, help="Evidence store of a run.")
+app.add_typer(evidence_app, name="evidence")
 
 LAB_DIR = Path(__file__).resolve().parents[2] / "lab"
 
@@ -131,6 +133,34 @@ def lab_status() -> None:
 def lab_down(volumes: bool = typer.Option(False, "--volumes", help="Also delete lab data (DVWA database)")) -> None:
     """Stop and remove the lab containers."""
     _compose("down", *(["--volumes"] if volumes else []))
+
+
+@evidence_app.command("verify")
+def evidence_verify(
+    run_dir: Path = typer.Argument(..., help="A run folder, e.g. runs/20261217-101500-ab12cd"),
+    scope_file: Path | None = typer.Option(None, "--scope", help="scope.yaml, to also look for its test-account credentials"),
+    env_file: Path | None = typer.Option(None, help="KEY=VALUE file with those credentials, e.g. lab/.env.lab"),
+) -> None:
+    """Check a run's saved evidence for anything that should have been redacted. Exit code 1 if something is found."""
+    from seccheck.evidence import verify_evidence
+    from seccheck.lab.setup import load_env_file
+
+    db = run_dir / "evidence.sqlite"
+    if not db.exists():
+        typer.secho(f"no evidence store in {run_dir}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1)
+    known: list[str] = []
+    if scope_file is not None:
+        env = {**os.environ, **(load_env_file(env_file) if env_file else {})}
+        for acct in load_scope(scope_file).test_accounts:
+            known += [env.get(acct.username_env, ""), env.get(acct.password_env, "")]
+    problems = verify_evidence(db, known)
+    if problems:
+        typer.secho(f"LEAKS  {db}", fg=typer.colors.RED, err=True)
+        for p in problems:
+            typer.echo(f"  {p}", err=True)
+        raise typer.Exit(1)
+    typer.secho(f"CLEAN  {db} (checked against {len([k for k in known if k])} known secrets)", fg=typer.colors.GREEN)
 
 
 if __name__ == "__main__":

@@ -43,7 +43,8 @@ TOOL_HEADER = "X-SecCheck-Tool"
 CHECK_HEADER = "X-SecCheck-Check"
 BLOCKED_HEADER = "X-SecCheck-Blocked"
 
-_META_REQ = "seccheck_req_id"
+REQ_ID_META = "seccheck_req_id"  # audit "request" event id; the evidence store links to it
+_META_REQ = REQ_ID_META
 _META_T0 = "seccheck_t0"
 _META_WHERE = "seccheck_where"
 

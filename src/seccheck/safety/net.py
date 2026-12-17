@@ -29,6 +29,7 @@ from seccheck.safety.permits import needs_permit
 
 EXT_CHECK_ID = "seccheck.check_id"
 EXT_CLEANUP = "seccheck.cleanup"
+EXT_AUDIT_ID = "seccheck.audit_id"  # on responses: the audit log's "request" event id
 
 _FORBIDDEN_CLIENT_KWARGS = {"transport", "mounts", "proxy", "proxies", "trust_env", "app"}
 
@@ -128,6 +129,7 @@ class GuardedTransport(httpx.AsyncBaseTransport):
             duration_ms=(time.perf_counter() - t0) * 1000,
             nbytes=int(length) if length and length.isdigit() else None,
         )  # fmt: skip
+        response.extensions[EXT_AUDIT_ID] = req_id
         return response
 
     async def aclose(self) -> None:
