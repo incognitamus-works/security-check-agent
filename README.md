@@ -4,7 +4,7 @@ An agent that audits a website **you own or are authorized in writing to test**,
 
 > **Authorized, defensive use only.** This tool exists to help site owners find and fix weaknesses. It refuses to run without a scope file naming the owner's written authorization, and scope limits are enforced in code, not by prompt. Testing systems you are not authorized to test is illegal in most countries. Don't.
 
-**Status:** early development. The safety core and do-no-harm gate are built; the agent does not scan anything yet. See [PLAN.md](PLAN.md) for the full design and build steps.
+**Status:** early development. The safety core, do-no-harm gate, evidence store and read-only recon are built; no check modules run yet. See [PLAN.md](PLAN.md) for the full design and build steps.
 
 | Step | What | State |
 |------|------|-------|
@@ -14,7 +14,8 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B3 | Do-no-harm gate (safe / doubtful / unsafe, approval prompt, skip log) and applicability planner | Done |
 | B4 | Test lab: Juice Shop, DVWA, callback server, test inbox, test accounts | Done |
 | B5 | Evidence store with redaction at capture (no tokens, cookies or PII on disk), `seccheck evidence verify` | Done |
-| B6+ | Recon, orchestrator, check modules, reports | Planned |
+| B6 | Recon: read-only crawl (HTTP or headless browser), JS endpoint and route extraction, forms, flows, tech stack → `sitemap.json`; `seccheck recon` | Done |
+| B7+ | Orchestrator, check modules, reports | Planned |
 
 ## How it stays safe
 
@@ -60,6 +61,12 @@ Start the local test lab (Docker, 127.0.0.1 only) and check its scope:
 .venv\Scripts\seccheck validate lab\scope.juiceshop.yaml --env-file lab\.env.lab
 ```
 
+Map a target (read-only; writes `runs/<id>/sitemap.json` and shows which checks apply):
+
+```powershell
+.venv\Scripts\seccheck recon lab\scope.juiceshop.yaml --env-file lab\.env.lab
+```
+
 See [lab/README.md](lab/README.md).
 
 Copy an example from [`examples/`](examples/) to `scope.yaml` to write your own. Real scope files are git-ignored.
@@ -72,6 +79,8 @@ src/seccheck/
   safety/   scope guard, DNS pinning, rate limit, budget, kill switch, audit log,
             scoped HTTP/TCP, scoping proxy, do-no-harm gate and permits
   checks/   applicability planner (preconditions for every check)
+  evidence/ evidence store with redaction at capture
+  recon/    crawler, HTML/JS parsing, feature and flow detection, site map
   lab/      callback server, test inbox client, lab account setup
   tools/    scoped headless browser, external scanner settings
   cli.py    seccheck command
