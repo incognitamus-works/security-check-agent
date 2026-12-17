@@ -15,3 +15,7 @@ class BudgetExceededError(SafetyError):
 
 class RunStoppedError(SafetyError):
     """The kill switch was triggered; only cleanup requests may still go out (R7.6)."""
+
+
+class UngatedActionError(SafetyError):
+    """A state-changing request had no permit from the do-no-harm gate (R8)."""

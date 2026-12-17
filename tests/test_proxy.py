@@ -215,3 +215,26 @@ def test_browser_is_confined_to_scope(ctx_factory):
     blocked = {e["target"] for e in events if e["kind"] == "blocked"}
     assert "http://evil.test/pixel.png" in blocked  # third party: blocked and inventoried
     assert f"http://127.0.0.1:{lab.port}/logout" in blocked
+
+
+def test_state_changing_request_through_proxy_needs_a_gate_permit(ctx_factory):
+    from seccheck.safety import ActionIntent, HarmGate
+
+    async def go():
+        async with setup(ctx_factory) as (lab, ctx, proxy, tool):
+            url = f"http://127.0.0.1:{lab.port}/api/basket"
+            refused = await tool.post(url, json={"item": 1})
+            d = await HarmGate(ctx).authorize(
+                ActionIntent("C4.2", "POST", url, what="Add an item to our test basket", own_test_data=True, reversible=True)
+            )
+            allowed = await tool.post(url, json={"item": 1})
+            again = await tool.post(url, json={"item": 1})
+            return lab, ctx, d, refused, allowed, again
+
+    lab, ctx, d, refused, allowed, again = asyncio.run(go())
+    assert refused.status_code == 403 and refused.headers[BLOCKED_HEADER] == "refused_ungated"
+    assert allowed.status_code == 200
+    assert again.status_code == 403
+    assert [m for m, _p, _h in lab.seen] == ["POST"]
+    req = ctx.audit.events(ctx.run_id, "request")[0]
+    assert f'"gate_event": {d.gate_event_id}' in req["detail"]

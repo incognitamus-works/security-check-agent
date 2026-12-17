@@ -7,7 +7,10 @@ excluded paths and log each request, not just each host.
 
 For every request, in order:
 
-    kill switch -> scope guard (+ Host header) -> DNS pin -> budget -> rate limit -> audit -> send
+    kill switch -> scope guard (+ Host header) -> DNS pin -> gate permit -> budget -> rate limit -> audit -> send
+
+State-changing requests (a browser form submit, a scanner's POST) need a
+permit from the do-no-harm gate (R8) for that exact method and URL.
 
 A refused request gets a 403 from the proxy and never reaches the target.
 Connections go to the pinned IP only (``server_connect``); a connection to a
@@ -34,6 +37,7 @@ from seccheck.models.checks import CATALOG
 from seccheck.safety.audit import redact_url
 from seccheck.safety.context import SafetyContext
 from seccheck.safety.errors import BudgetExceededError, OutOfScopeError, RunStoppedError
+from seccheck.safety.permits import needs_permit
 
 TOOL_HEADER = "X-SecCheck-Tool"
 CHECK_HEADER = "X-SecCheck-Check"
@@ -101,6 +105,16 @@ class ScopeAddon:
         except OutOfScopeError as e:
             return self._refuse(flow, "blocked", where, str(e))
 
+        gate_ref: dict[str, Any] = {}
+        if needs_permit(req.method, req.url):
+            permit = ctx.permits.consume(req.method, req.url)
+            if permit is None:
+                return self._refuse(
+                    flow, "refused_ungated", where,
+                    "state-changing request without a permit from the do-no-harm gate (R8)",
+                )  # fmt: skip
+            gate_ref = {"gate_event": permit.gate_event_id}
+
         try:
             ctx.budget.acquire()
         except BudgetExceededError as e:
@@ -110,7 +124,7 @@ class ScopeAddon:
         if ctx.kill.stopped:
             return self._refuse(flow, "refused_stopped", where, ctx.kill.reason or "run stopped")
 
-        flow.metadata[_META_REQ] = ctx.audit.event(ctx.run_id, "request", **where, detail={"ip": ip})
+        flow.metadata[_META_REQ] = ctx.audit.event(ctx.run_id, "request", **where, detail={"ip": ip, **gate_ref})
         flow.metadata[_META_T0] = time.perf_counter()
 
     def server_connect(self, data: ServerConnectionHookData) -> None:

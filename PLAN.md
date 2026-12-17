@@ -233,7 +233,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B0 | Repo, Python 3.12 project, Pydantic models for `scope.yaml`, findings, check metadata; `seccheck validate` | A good scope file is accepted and a bad one rejected with clear errors | Done |
 | B1 | **Safety core:** scope guard (HTTP + raw TCP), rate limit and budget (R5), kill switch, audit log in SQLite (R6) | A request outside scope is blocked in code, and every request is logged | Done |
 | B2 | **Scoping proxy (R10):** httpx, Playwright, nuclei and ZAP routed through it | Tests show each tool's out-of-scope traffic is blocked and logged | Done for httpx, TCP and Playwright (real Chromium); nuclei/ZAP verified in B8 once installed |
-| B3 | **Do-no-harm gate (R8) + applicability (R9):** safe/doubtful/unsafe classification, approval prompt, `on_doubtful` modes, skip log with reasons | Doubtful pauses; declined is skipped and logged; unsafe is never sent | |
+| B3 | **Do-no-harm gate (R8) + applicability (R9):** safe/doubtful/unsafe classification, approval prompt, `on_doubtful` modes, skip log with reasons | Doubtful pauses; declined is skipped and logged; unsafe is never sent | Done |
 | B4 | **Test lab:** OWASP Juice Shop + DVWA in Docker, callback server (C5.4 / blind checks), test inbox (C2.4, C6.5), test accounts (2 users + admin) | Local targets up, with a `scope.yaml` for each | |
 | B5 | **Evidence store (A5)** with redaction at capture (R12) | Saved evidence contains no tokens, cookies or PII | |
 | B6 | **Recon (A2):** crawler, forms, JS endpoints, auth and checkout flows → site map | Juice Shop's site map lists its login, basket and API endpoints | |
@@ -259,6 +259,15 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - nuclei and ZAP aren't installed yet. `nuclei_args` sets the proxy and turns off interactsh, update checks and non-HTTP templates; B8 runs both scanners in Docker on a network whose only exit is the proxy, adds ZAP's upstream-proxy settings for the installed version, and tests that their off-scope traffic is refused.
 - WebSocket upgrades are scope-checked, but individual WebSocket messages aren't counted against the budget. Revisit with C9.3.
 - The browser ignores TLS errors because the proxy re-signs traffic; the proxy itself verifies the target's real certificate (tested). Tools that can verify should trust the per-run CA (`ScopingProxy.ca_cert`) instead.
+
+**Carried forward from B3:**
+- The gate trusts what a check module declares about ownership and reversibility (`own_test_data`, `reversible`, `real_recipients`); it only overrides the module towards caution (non-GET methods and destructive-looking URLs always count as writes). B7 must keep intents built by module code, never filled in from LLM output.
+- A permit covers one exact method + URL (and a count), not the request body. A module that got approval for one body could send another to the same URL. Body-level matching can come with the evidence store (B5) if needed.
+- Gated requests through the browser are refused by the proxy (403) rather than inside Playwright's route, so the page sees a 403 instead of a network error.
+- The console approval prompt times out after 5 minutes (no answer = skipped). Not yet configurable in `scope.yaml`.
+- `plan_checks` takes the features recon found (`SiteFacts`); recon (B6) fills it in, and a `seccheck plan` command can come with B7.
+
+**Decided in B3:** state-changing requests (any method but GET/HEAD/OPTIONS, a URL with words like delete/cancel/refund, or a TCP probe that sends bytes) are refused by the network layer unless the gate issued a single-use, expiring permit for that exact request. Unknown ownership or reversibility counts as the cautious answer. A broken or closed approval prompt counts as "no".
 
 **Decided in B2:** scoping proxy = mitmproxy, in-process, HTTPS interception with a per-run CA. Third-party requests during browsing are **blocked and logged**; the log doubles as the C7.6 third-party inventory.
 

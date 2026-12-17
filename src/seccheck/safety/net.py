@@ -5,7 +5,10 @@ around the client. Every request the client makes passes through it, including
 each redirect hop, so a redirect to an out-of-scope host is refused like any
 other request. Order for every request:
 
-    kill switch -> scope guard -> budget -> rate limit -> audit "request" -> send -> audit result
+    kill switch -> scope guard -> DNS pin -> gate permit -> budget -> rate limit -> audit "request" -> send -> audit result
+
+A request that could change something (not GET/HEAD/OPTIONS, or a
+destructive-looking URL) needs a permit from the do-no-harm gate (R8, B3).
 
 External tools (Playwright, nuclei, ZAP) are routed through the scoping proxy
 in build step B2, which applies the same SafetyContext.
@@ -21,7 +24,8 @@ import httpx
 
 from seccheck.safety.audit import redact_url
 from seccheck.safety.context import SafetyContext
-from seccheck.safety.errors import BudgetExceededError, OutOfScopeError, RunStoppedError
+from seccheck.safety.errors import BudgetExceededError, OutOfScopeError, RunStoppedError, UngatedActionError
+from seccheck.safety.permits import needs_permit
 
 EXT_CHECK_ID = "seccheck.check_id"
 EXT_CLEANUP = "seccheck.cleanup"
@@ -72,6 +76,16 @@ class GuardedTransport(httpx.AsyncBaseTransport):
         except OutOfScopeError as e:
             ctx.audit.event(ctx.run_id, "blocked", **where, detail=str(e))
             raise
+
+        gate_ref: dict[str, Any] = {}
+        if needs_permit(request.method, url):
+            permit = ctx.permits.consume(request.method, url)
+            if permit is None:
+                reason = "state-changing request without a permit from the do-no-harm gate (R8)"
+                ctx.audit.event(ctx.run_id, "refused_ungated", **where, detail=reason)
+                raise UngatedActionError(f"{request.method} {redact_url(url)}: {reason}")
+            gate_ref = {"gate_event": permit.gate_event_id}
+
         # Connect to the pinned IP; Host header and TLS SNI/certificate checks stay on the name.
         # A copy goes to the network so httpx still resolves relative redirects against the name.
         outgoing = request
@@ -96,7 +110,9 @@ class GuardedTransport(httpx.AsyncBaseTransport):
             ctx.audit.event(ctx.run_id, "refused_stopped", **where, detail=str(e))
             raise
 
-        req_id = ctx.audit.event(ctx.run_id, "request", **where, detail={"ip": ip, **({"cleanup": True} if cleanup else {})})
+        req_id = ctx.audit.event(
+            ctx.run_id, "request", **where, detail={"ip": ip, **gate_ref, **({"cleanup": True} if cleanup else {})}
+        )
         t0 = time.perf_counter()
         try:
             response = await self._inner.handle_async_request(outgoing)
@@ -140,8 +156,8 @@ def make_http_client(
 class ScopedTcp:
     """Raw TCP for C1.8: connect, optionally send one fixed probe, read a little, close.
 
-    It only proves a service answers. Whether a probe is read-only is the
-    calling module's responsibility and is checked by the R8 gate (B3).
+    It only proves a service answers. A probe that sends bytes needs a permit
+    from the do-no-harm gate (R8) for ``TCP tcp://host:port``; a bare connect doesn't.
     """
 
     def __init__(self, ctx: SafetyContext, tool: str = "tcp"):
@@ -174,6 +190,14 @@ class ScopedTcp:
         except OutOfScopeError as e:
             ctx.audit.event(ctx.run_id, "blocked", **where, detail=str(e))
             raise
+        gate_ref: dict[str, Any] = {}
+        if payload:
+            permit = ctx.permits.consume("TCP", f"tcp://{host}:{port}")
+            if permit is None:
+                reason = "TCP probe with a payload but no permit from the do-no-harm gate (R8)"
+                ctx.audit.event(ctx.run_id, "refused_ungated", **where, detail=reason)
+                raise UngatedActionError(f"tcp://{host}:{port}: {reason}")
+            gate_ref = {"gate_event": permit.gate_event_id}
         try:
             ctx.budget.acquire()
         except BudgetExceededError as e:
@@ -182,7 +206,7 @@ class ScopedTcp:
         await ctx.limiter.wait()
 
         req_id = ctx.audit.event(
-            ctx.run_id, "request", **where, detail={"ip": ip, "payload_bytes": len(payload or b"")}
+            ctx.run_id, "request", **where, detail={"ip": ip, "payload_bytes": len(payload or b""), **gate_ref}
         )
         t0 = time.perf_counter()
         writer = None
