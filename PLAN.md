@@ -1,0 +1,320 @@
+# SecurityCheck Agent: Plan
+
+An agent that audits a website it is **authorized** to test and finds vulnerabilities and business-logic abuse that could crash the site, leak data, or cost the owner money or customers.
+
+Each item has an ID (e.g. `C3.2`) so we can adjust, remove or reprioritize points one at a time.
+
+---
+
+## 0. Purpose and limits
+
+**This is a defensive cyber-security tool.** It exists only to help an owner find and fix weaknesses in a site they control or are authorized to test, so the site can be made safer. It is used for **testing purposes only and never for any wrongful purpose** — not to attack, damage, spy on, extort, or gain unauthorized access to any system. Every run is tied to the owner's written authorization in `scope.yaml` (R1). Without that, the agent does not run.
+
+Two principles govern every run and sit above the check list:
+
+- **P1 — Check only what applies, and only what's possible.** The full list (§3) is a menu, not a requirement. After recon the agent runs only the checks that fit the actual site: a brochure site with no login skips C2; a site with no shop or cart skips C4; a site with no chatbot skips C10. It is normal and expected for a run to use a fraction of the list. The agent reports which checks it ran, which it skipped, and *why* ("no checkout flow found → C4 not applicable"), so a short report means "nothing to test here", not "didn't bother".
+- **P2 — Do no harm; when in doubt, ask or skip.** Any action that could realistically harm the client's site, data, application, or real users — destroying or corrupting data, taking the site down, sending real messages to real people, moving real money outside the R7 rules, or anything the agent can't confirm is safe and reversible — is not sent on the agent's own judgment. For a **doubtful** action the agent pauses and asks the human expert (the owner/operator running it) for explicit allowance, showing exactly what it wants to do and the risk; **if the expert allows it, the agent does it**. If the expert declines, or no one is available to ask, the action is **voided and skipped** and recorded in the final report as "skipped" with a detailed reason (what it would have tested, why it was risky, and that approval was declined or not obtained). The agent still prefers detecting a weakness over exploiting it (e.g. it shows an endpoint *accepts* a dangerous input without pushing through to real damage). A missed finding is acceptable; harming the thing being protected without the expert's say-so is not.
+
+---
+
+## 1. Ground rules (built into the agent, not optional)
+
+| ID | Rule |
+|----|------|
+| R1 | **Scope file required.** The agent refuses to run without a `scope.yaml` listing allowed domains/paths, excluded paths, and the owner's written authorization reference. Any request outside scope is blocked in code, not by prompt. |
+| R2 | **Environment tiers.** `staging` (all checks allowed) vs `production` (read-only and low-impact checks only; no mass account creation, no load tests; real purchases only under R7). |
+| R3 | **Safe DoS testing.** The agent *detects* crash/resource-exhaustion risks (missing rate limits, unbounded queries, huge uploads accepted) with small, capped probes. Actual load/stress tests run only on staging, with a hard request budget and a kill switch. |
+| R4 | **Test accounts only.** Uses dedicated test users and the payment provider's test mode. Never touches real customer data; any real PII seen is redacted from reports. |
+| R5 | **Global rate limit + budget** (requests/sec, total requests, total runtime) enforced by the HTTP layer. |
+| R6 | **Full audit log** of every request the agent sends, so findings are reproducible and the owner can see exactly what was done. |
+| R7 | **Production purchases only with owner approval.** Off by default. Turned on per site by the `production_purchases` block in `scope.yaml` (see below), with the owner's name, approval reference and dates. Enforced in code: |
+| R7.1 | *Payment source:* the agent never handles card numbers. The owner prepares the test accounts with store credit, a gift card balance, or a saved low-limit payment method, and the agent only clicks "pay" with what is already on the account. |
+| R7.2 | *Hard spend caps:* max amount per order, max total spend per run, max number of orders. A spend ledger records every order; the run stops when a cap is reached. |
+| R7.3 | *Only approved checks:* only the C4 checks marked 💳 and listed in `allowed_checks` may place real orders. Inventory hoarding (C4.10), gift card brute force (C4.12) and forged payment webhooks (C4.6) never run on production, because they would affect real customers or trigger shipping. |
+| R7.4 | *No fulfillment:* orders use the owner's test address and carry an order note such as "SECURITY TEST – DO NOT SHIP" plus a run ID. The owner tells their staff before the run, inside a scheduled time window. |
+| R7.5 | *Cleanup and reconciliation:* at the end of the run (or when stopped), the agent cancels and refunds every order it made. The report has a table of each order: amount paid, refunded, status. Anything it couldn't refund is flagged for the owner to handle by hand. |
+| R7.6 | *Kill switch:* the owner can stop the run at any time; cleanup (R7.5) still runs. |
+| R8 | **Do-no-harm gate (enforces P2).** Before any request that writes, deletes, pays, or sends, the tool layer classifies it as safe / doubtful / unsafe. *Safe* actions proceed. *Doubtful* actions pause for the expert: the agent presents what it wants to do and the risk, and proceeds **only** on the expert's explicit allowance (an approval prompt in interactive runs, or a pre-granted flag in `scope.yaml` for named check IDs in unattended runs); declined or unanswered → skipped and logged with a detailed reason. *Unsafe* actions (clearly destructive or irreversible, outside anything the expert approved) are never sent. The expert's approval is recorded in the audit log (R6) next to the action. This gate sits in code below the orchestrator, so the LLM cannot talk its way past it or self-approve. |
+| R9 | **Applicability (enforces P1).** Each check module declares preconditions (e.g. C4 needs a checkout flow). After recon the agent runs only the modules whose preconditions are met; the rest are marked *not applicable* with the reason, not failed. |
+| R10 | **One enforcement point for all traffic.** httpx, Playwright, nuclei and ZAP all send their own requests, so the scope guard (R1), rate limit (R5) and audit log (R6) live in a local scoping proxy that every tool must go through, plus Playwright request routing. Raw TCP probes (C1.8) use a separate scoped connector with the same rules. A tool that can't be forced through the proxy is not used. |
+| R11 | **Site content is data, never instructions.** Page text, JS, API responses and chatbot replies are untrusted input to the orchestrator. They can't change scope, approve actions or alter the plan; the R8 gate is the real defence, and prompt-injection test pages are part of the test suite. |
+| R12 | **Redaction at capture.** Cookies, auth headers, tokens, passwords and real PII are scrubbed when evidence is *saved* (A5), not only when the report is written, so secrets never sit on disk in the evidence store. |
+
+---
+
+## 2. Architecture
+
+| ID | Component | What it does |
+|----|-----------|--------------|
+| A1 | **Orchestrator (LLM agent)** | Reads scope, plans which checks to run, interprets responses, decides follow-ups, writes findings. |
+| A2 | **Recon module** | Crawls the site (headless browser), collects pages, forms, JS bundles, API endpoints, auth flows, cookies, tech stack. Builds a "site map" the orchestrator reasons over. |
+| A3 | **Tool layer** | Scoped HTTP client, headless browser (Playwright), optional wrappers for known scanners (e.g. OWASP ZAP, nuclei, sqlmap in safe mode). All tools go through the scope/rate-limit guard. |
+| A4 | **Check modules** | One module per category in section 3. Each has: preconditions, test steps, success/fail criteria, severity rules. |
+| A5 | **Evidence store** | Saves request/response pairs, screenshots, timings for each finding. |
+| A6 | **Reporter** | Produces a report: summary, findings by severity (Critical/High/Medium/Low/Info), reproduction steps, business impact, fix recommendations. |
+
+Proposed stack (to confirm): Python, Claude Agent SDK for the orchestrator, Playwright for the browser, httpx for HTTP, SQLite/JSON for evidence, Markdown/HTML report.
+
+---
+
+## 3. What the agent checks
+
+**Priority:** **H** = build first, biggest money/customer impact · **M** = next · **L** = later / nice to have
+**Production mode:** ✅ safe on production · ⚠️ limited on production (a few requests, own test accounts only, no writes to real data) · 💳 production only with owner approval and real small purchases (R7) · ❌ staging only
+**New** = added in the checklist review.
+
+### C1. Recon and exposure
+Finds what an attacker sees first. Almost all passive, so it runs everywhere.
+
+| ID | Check | Pri | Prod |
+|----|-------|-----|------|
+| C1.1 | Exposed files: `.git/`, `.env`, backups (`.zip`, `.sql`, `~`), `phpinfo`, debug pages, source maps, admin panels | H | ✅ |
+| C1.2 | Tech stack and known-vulnerable versions (CVE lookup via nuclei) | H | ✅ |
+| C1.3 | Secrets/API keys in JS bundles, HTML, source maps | H | ✅ |
+| C1.4 | Hidden/undocumented API endpoints found in JS, `robots.txt`, sitemap. **Also** deprecated/old pages and old API versions still live (`/v1/` left up beside `/v2/`, and often weaker), forgotten staging/test pages reachable in production | H | ✅ |
+| C1.5 | Verbose error messages / stack traces | M | ⚠️ |
+| C1.6 | **New** Subdomain discovery + subdomain takeover (DNS pointing to deleted cloud resources: attacker hosts a fake site on your domain) | M | ✅ |
+| C1.7 | **New** Public cloud storage buckets linked from the site (S3, GCS, Azure Blob) | M | ✅ |
+| C1.8 | **New** Open database / service exposure: common DB and cache ports reachable from the internet on the target's hosts (MongoDB, Elasticsearch, Redis, MySQL/Postgres, CouchDB), and unauthenticated admin consoles (phpMyAdmin, Adminer, Kibana, RabbitMQ). Connection is attempted but **read-only** — just enough to confirm it answers unauthenticated; no data is dumped. | H | ✅ |
+
+### C2. Authentication and login abuse
+Account takeover = lost customers and support costs.
+
+| ID | Check | Pri | Prod |
+|----|-------|-----|------|
+| C2.1 | Brute-force protection: rate limit / lockout / CAPTCHA on login, per account and per IP. Includes credential stuffing (many usernames, few passwords each). On production: stops after ~10 attempts on a test account. | H | ⚠️ |
+| C2.2 | *Merged into C2.1* | – | – |
+| C2.3 | User enumeration via login, registration, password-reset messages or response timing | H | ✅ |
+| C2.4 | Password reset flaws: predictable/reusable/non-expiring tokens, host-header poisoning of reset links, token leaking via Referer | H | ⚠️ |
+| C2.5 | 2FA/OTP bypass: skipping the step, OTP brute force, OTP reuse, OTP in response | H | ⚠️ |
+| C2.6 | Session handling: cookie flags, session fixation, logout really invalidates, timeout | H | ✅ |
+| C2.7 | Weak password policy | L | ⚠️ |
+| C2.8 | OAuth/SSO misconfig: open `redirect_uri`, missing `state`, account linking flaws | M | ✅ |
+| C2.9 | Registration abuse: mass fake accounts, email-verification bypass. On production: detection only (≤3 signups). | M | ⚠️ |
+| C2.10 | **New** JWT flaws: `alg: none`, weak signing secret (cracked offline), no expiry, not revoked on logout | H | ✅ |
+| C2.11 | **New** Email/phone/password change without re-authentication or confirmation to the old address (silent takeover) | H | ⚠️ |
+| C2.12 | **New** Long-lived tokens ("remember me", API keys) not revoked after password change | M | ⚠️ |
+| C2.13 | **New** Default / test / demo accounts still active: common default credentials (CMS, router/device defaults, `admin/admin`), obvious test logins (`test@test`, `demo/demo`), and seed/sample accounts left enabled in production. A few known pairs are tried, not a brute-force run. | H | ⚠️ |
+| C2.14 | **New** Password storage inferred from behaviour (not code): reset flow that emails the *existing* password = plaintext; password returned anywhere in a response; no change on "forgot password" (reversible storage). True hashing/salting is confirmed only in the config review (see §7). | M | ⚠️ |
+
+### C3. Authorization / access control
+The most common serious bug class in real apps. Needs two normal test users + one admin.
+
+| ID | Check | Pri | Prod |
+|----|-------|-----|------|
+| C3.1 | IDOR: user A reads/edits user B's orders, profile, invoices, addresses by changing IDs (only between own test accounts) | H | ⚠️ |
+| C3.2 | Privilege escalation: normal user reaching admin pages/APIs | H | ⚠️ |
+| C3.3 | Mass assignment: extra fields in requests (`role`, `isAdmin`, `balance`, `price`, `verified`) | H | ❌ |
+| C3.4 | Missing auth on API endpoints the UI hides (read-only GET requests on production) | H | ✅ |
+| C3.5 | **New** Multi-step flow bypass: jumping straight to the last step (onboarding, KYC, approval flows) | M | ⚠️ |
+| C3.6 | **New** Guessable "private" links: sequential invoice/order/share URLs reachable without login | H | ✅ |
+
+### C4. Purchases, payments and money logic
+Where the direct money loss is. On staging, everything runs with payment provider test mode. On production, the passive review (C4.0) always runs: it lists which requests send price, total, discount or currency from the browser, without submitting anything. The checks marked 💳 also run on production **only** if the owner approved real purchases (R7), within the spend caps, and every order is refunded at the end.
+
+| ID | Check | Pri | Prod |
+|----|-------|-----|------|
+| C4.0 | **New** Passive money-flow review: which client requests carry price/total/discount/currency/shipping fields that the server might trust | H | ✅ |
+| C4.1 | Price tampering: changing price/total/currency in client requests | H | 💳 |
+| C4.2 | Quantity abuse: negative, zero, decimal, huge quantities | H | 💳 |
+| C4.3 | Coupon/discount abuse: reuse, stacking, applying after payment, guessing codes (no code guessing on production; uses coupon codes the owner provides) | H | 💳 |
+| C4.4 | Race conditions: double-spending balance/gift cards/credits, double refunds, double-claimed rewards or coupons (parallel requests; on production max 5 at once, on the test account's own balance) | H | 💳 |
+| C4.5 | Checkout flow skipping: reaching "order confirmed" without paying; replaying payment redirects | H | 💳 |
+| C4.6 | Forged payment webhooks/callbacks accepted (no signature check) | H | ❌ |
+| C4.7 | Refund/cancellation abuse: refund more than paid, refund after use, refund to a different method | H | 💳 |
+| C4.8 | Free trial / referral abuse: unlimited trials, self-referral | M | 💳 |
+| C4.9 | Rounding and currency conversion errors | M | 💳 |
+| C4.10 | Inventory hoarding: holding all stock in carts | M | ❌ |
+| C4.11 | **New** Shipping/tax manipulation: change country/address after quote; hit free-shipping threshold then remove items | H | 💳 |
+| C4.12 | **New** Gift card / voucher code brute force and balance-check enumeration | M | ❌ |
+| C4.13 | **New** Loyalty points / store credit / wallet: earning on cancelled or refunded orders, transferring between accounts | M | 💳 |
+| C4.14 | **New** Order state manipulation: change items/address after payment, cancel after shipping, modify a paid order | M | 💳 |
+| C4.15 | **New** Subscription abuse: cancel but keep access, downgrade but keep features, plan switching price errors | M | 💳 |
+
+### C5. Injection and input handling
+On production only harmless detection payloads (no sqlmap, nothing that writes or deletes).
+
+| ID | Check | Pri | Prod |
+|----|-------|-----|------|
+| C5.1 | SQL / NoSQL injection | H | ⚠️ |
+| C5.2 | XSS: reflected and DOM (⚠️), stored (❌, would show to real users) | H | ⚠️ |
+| C5.3 | Command injection, template injection (SSTI) | H | ⚠️ |
+| C5.4 | SSRF via URL-fetch features, webhooks, image-from-URL (only to our own callback server) | H | ⚠️ |
+| C5.5 | Path traversal / file inclusion | M | ⚠️ |
+| C5.6 | File upload: executable files, oversized files, SVG with scripts, polyglots | M | ❌ |
+| C5.7 | XXE in XML inputs | L | ⚠️ |
+| C5.8 | **New** Injection into outgoing emails: attacker-controlled text/links in "invite a friend", "share", contact forms, so phishing is sent from your domain | M | ❌ |
+| C5.9 | **New** CSV/formula injection in exports opened by staff | L | ⚠️ |
+
+### C6. Availability / crash risk
+Detect on production with a handful of requests; prove on staging (R3).
+
+| ID | Check | Pri | Prod |
+|----|-------|-----|------|
+| C6.1 | Missing rate limits on expensive endpoints: search, export, PDF generation, report building | H | ⚠️ |
+| C6.2 | Unbounded pagination/filters (`?limit=1000000`, wildcard search) | H | ⚠️ |
+| C6.3 | Large payloads accepted: body size, deeply nested JSON, GraphQL depth/batching | M | ❌ |
+| C6.4 | ReDoS-prone inputs | L | ❌ |
+| C6.5 | Email/SMS bombing via "send code", "contact us", "invite" (SMS costs money, mass email gets the domain blacklisted). Production: max 2 messages, to our own test inbox/phone. | H | ⚠️ |
+| C6.6 | Slow-endpoint baseline (response timing map) | M | ✅ |
+| C6.7 | **New** Cache bypass: query-string tricks that skip CDN cache and hit the origin on every request; origin IP exposed behind CDN/WAF | M | ✅ |
+| C6.8 | **New** Controlled load test: capped ramp-up on the top heavy endpoints, auto-stops on errors or slowdown | L | ❌ |
+| C6.9 | **New** Scraping resistance: can the catalog, prices, user directory or reviews be bulk-downloaded (competitors, client poaching) | M | ⚠️ |
+
+### C7. Client-side and browser security
+
+| ID | Check | Pri | Prod |
+|----|-------|-----|------|
+| C7.1 | Security headers: CSP, HSTS, X-Frame-Options, Referrer-Policy, etc. | M | ✅ |
+| C7.2 | CSRF on state-changing actions | H | ⚠️ |
+| C7.3 | Clickjacking | L | ✅ |
+| C7.4 | CORS misconfiguration (any origin reflected with credentials) | H | ✅ |
+| C7.5 | Open redirects | M | ✅ |
+| C7.6 | Third-party scripts: inventory, SRI, and **especially scripts on checkout/payment pages** (card-skimming risk) | H | ✅ |
+| C7.7 | **New** Web cache poisoning / cache deception (private pages cached and served to others) | M | ⚠️ |
+
+### C8. Data exposure and customer trust
+
+| ID | Check | Pri | Prod |
+|----|-------|-----|------|
+| C8.1 | PII in API responses beyond what the UI shows (own accounts) | H | ✅ |
+| C8.2 | Data leaks in exports, invoices, public share links | M | ⚠️ |
+| C8.3 | Chained findings (e.g. enumeration + no rate limit + weak reset = account takeover). Done by the orchestrator in workflow step 4, reported as its own finding. | H | ✅ |
+| C8.4 | Email spoofing protection: SPF, DKIM, DMARC | H | ✅ |
+| C8.5 | TLS configuration, certificate expiry, **domain expiry** | M | ✅ |
+| C8.6 | **New** Search-engine exposure: private pages or staging site indexed, `robots.txt` revealing admin paths | M | ✅ |
+| C8.7 | **New** Content abuse: unverified reviews, comments, listings or profiles allowing spam, SEO spam, fake reviews, defacement | M | ❌ |
+| C8.8 | **New** Account deletion and data export work and really remove/return data (GDPR-style) | L | ⚠️ |
+
+### C9. Platform-specific (enabled per site after recon)
+
+| ID | Check | Pri | Prod |
+|----|-------|-----|------|
+| C9.1 | WordPress / WooCommerce / Shopify / Magento: core and plugin versions, known plugin CVEs, `xmlrpc.php`, user listing via REST | M | ✅ |
+| C9.2 | GraphQL: introspection enabled, per-field authorization, batching abuse | M | ⚠️ |
+| C9.3 | WebSockets: auth on connect and per message, cross-site WebSocket hijacking | L | ⚠️ |
+
+### C10. AI chatbot / assistant abuse (enabled when the site has one)
+Many sites now embed an LLM chatbot (support, sales, booking). A weak one leaks data, gives away money, or runs up the owner's AI bill. All tests are capped by the global request budget (R5); on production the agent sends only a small number of messages to a support bot and never completes a real transaction through it.
+
+| ID | Check | Pri | Prod |
+|----|-------|-----|------|
+| C10.1 | Prompt injection: make the bot ignore its instructions, reveal its system prompt, or act outside its role | H | ⚠️ |
+| C10.2 | Data leakage: bot reveals other users' data, internal info, or backend errors | H | ⚠️ |
+| C10.3 | Unauthorized actions / money: talk the bot into discounts, refunds, cancellations, price overrides, or free access it shouldn't grant | H | ⚠️ |
+| C10.4 | Cost / rate abuse: no limit on messages or message length, so an attacker runs up the owner's LLM API bill (denial-of-wallet) | H | ⚠️ |
+| C10.5 | Tool / function-call abuse: if the bot can call backend tools (look up orders, change bookings), check those honour the user's own permissions | H | ⚠️ |
+| C10.6 | Output handling: bot output rendered as HTML/markdown leading to XSS, or used in a backend query without sanitising | M | ⚠️ |
+| C10.7 | Scope / safety: bot answers off-topic or harmful requests that embarrass the brand | L | ⚠️ |
+
+### Totals
+86 active checks: 45 H, 32 M, 9 L (C2.2 merged into C2.1). 25 of them are new in this review. Plus 7 config-review items in §7, which are owner-answered rather than probed.
+
+---
+
+## 4. Agent workflow
+
+1. **Load scope** (R1), verify environment tier (R2).
+2. **Recon** (A2): crawl, map pages, forms, APIs, auth and checkout flows.
+3. **Plan**: orchestrator picks only the check modules whose preconditions the site meets (R9/P1). The rest are recorded as *not applicable* with the reason. Running a fraction of the list is normal.
+4. **Execute checks** with evidence capture; the orchestrator chains findings (e.g. user enumeration + no rate limit = account takeover risk).
+5. **Verify** each finding with a second, minimal reproduction to cut false positives.
+6. **Config review** (§7): the agent asks the owner the questions that outside probing can't answer (password storage, backups, logging), or reads server config / runs read-only commands if given access. Answers go into the report marked "owner-reported" so they're not confused with probed findings.
+7. **Report** (A6) with severity, business impact ("attacker can buy items for $0"), reproduction steps and fixes.
+
+---
+
+## 5. Build phases
+
+Order: safety core → test lab → recon and orchestrator → checks from lowest to highest risk. Steps 1–3 are where safety lives, so they get the most tests. A deliberately vulnerable lab is set up early (step 4) so every module is tested as it's built, not only at the end.
+
+| Step | Deliverable | Done when | Status |
+|------|-------------|-----------|--------|
+| B0 | Repo, Python 3.12 project, Pydantic models for `scope.yaml`, findings, check metadata; `seccheck validate` | A good scope file is accepted and a bad one rejected with clear errors | Done |
+| B1 | **Safety core:** scope guard (HTTP + raw TCP), rate limit and budget (R5), kill switch, audit log in SQLite (R6) | A request outside scope is blocked in code, and every request is logged | |
+| B2 | **Scoping proxy (R10):** httpx, Playwright, nuclei and ZAP routed through it | Tests show each tool's out-of-scope traffic is blocked and logged | |
+| B3 | **Do-no-harm gate (R8) + applicability (R9):** safe/doubtful/unsafe classification, approval prompt, `on_doubtful` modes, skip log with reasons | Doubtful pauses; declined is skipped and logged; unsafe is never sent | |
+| B4 | **Test lab:** OWASP Juice Shop + DVWA in Docker, callback server (C5.4 / blind checks), test inbox (C2.4, C6.5), test accounts (2 users + admin) | Local targets up, with a `scope.yaml` for each | |
+| B5 | **Evidence store (A5)** with redaction at capture (R12) | Saved evidence contains no tokens, cookies or PII | |
+| B6 | **Recon (A2):** crawler, forms, JS endpoints, auth and checkout flows → site map | Juice Shop's site map lists its login, basket and API endpoints | |
+| B7 | **Orchestrator loop (A1):** plan from site map, run modules, chain findings, verify by re-running each finding; R11 handling | Runs end to end on Juice Shop with no modules and gives a "not applicable" list | |
+| B8 | **First modules:** C1, C7, C8.4, C8.5 (passive, production-safe) + nuclei wrapper | Finds Juice Shop's exposed files and missing headers | |
+| B9 | **Basic reporter (A6):** Markdown + JSON | A report comes out from B7–B8 | |
+| B10 | **C2** authentication (test accounts from environment variables) | Finds Juice Shop's login weaknesses | |
+| B11 | **C3** access control | Finds Juice Shop's cross-user data access | |
+| B12 | **C4** money logic on staging with payment test mode | Finds Juice Shop's basket and coupon bugs | |
+| B13 | **R7** production purchases: spend ledger, caps, refunds, reconciliation table | Dry run against a fake shop stays within caps and refunds every order | |
+| B14 | **C5, C6** (capped), rest of **C8** | Results on DVWA match its known issues | |
+| B15 | **C10** chatbot module + **§7** config questionnaire | Tested against a small chatbot built for the lab | |
+| B16 | **Reporter v2:** HTML, severity scoring, `seccheck retest` | A re-test after a fix shows the finding as fixed | |
+| B17 | **Benchmark:** found vs missed on Juice Shop/DVWA, false-positive rate | Scorecard tracked across versions | |
+| B18 | Later: C9 platform modules, scheduled runs, PDF reports, dashboard | — | |
+
+**Open decisions:** which Claude model runs the orchestrator; scoping proxy = mitmproxy (leaning) or custom; whether third-party requests during browsing (CDNs, analytics) are blocked or allowed-but-only-observed.
+
+---
+
+## 6. Decisions (proposed defaults, override any of them)
+
+| ID | Question | Decision | Why |
+|----|----------|----------|-----|
+| Q1 | What sites will it check? | **Your own sites and clients' sites with written permission.** Generic web apps first (custom PHP/Node/Python/etc.). Platform modules (WordPress, WooCommerce, Shopify) are added later as C9 plugins. | Covering generic web apps covers most issues. Platform checks are mostly version/plugin lookups and come cheap later. Written permission per client is stored in `scope.yaml` (R1). |
+| Q2 | Production, staging or both? | **Both, with different modes.** `staging`: all checks, including race conditions, test purchases and capped load probes. `production`: passive and low-impact checks only (recon, headers, TLS, exposed files, rate-limit detection with a few requests, read-only access-control checks with your own test accounts). Purchase tests (C4 💳) also run on production when the owner approves real small purchases (R7). | Business-logic and availability tests can damage a live site or its data. Production still gets the checks that are safe and catch the most common leaks. |
+| Q3 | Language / stack? | **Python 3.12+**: Claude Agent SDK (orchestrator), Playwright (browser), httpx (async HTTP, needed for race-condition tests), Pydantic (scope/config/findings schemas), SQLite (evidence + audit log), Jinja2 (reports). | Best ecosystem for security tooling. Async httpx makes parallel race tests easy. Most scanners have Python wrappers. |
+| Q4 | Run style? | **CLI first** (`seccheck run --scope scope.yaml --env staging`), with a **re-test mode** (`seccheck retest <report-id>`). Scheduled runs come next via cron/Task Scheduler. A web dashboard is optional and comes last. | A CLI is the fastest way to a working agent and is easy to schedule. A dashboard adds no new findings, so it waits. |
+| Q5 | Report format? | **Markdown + HTML** from the same template; **JSON** of findings for machine use (re-test, diffing between runs). PDF export later via HTML→PDF if clients need it. | Markdown for you, HTML to send to clients, JSON so the agent can compare runs and confirm fixes. |
+| Q6 | Use existing scanners or fully custom? | **Hybrid.** Use **nuclei** (known CVEs, exposed files, misconfigs) and optionally **OWASP ZAP** (passive scan, baseline XSS/injection) as tools the agent calls. Write **custom modules** for what scanners can't do: login abuse (C2), access control (C3), purchase/payment logic (C4), and chained findings. | Scanners already handle known-signature checks well. The agent's real value is business-logic abuse, which needs reasoning about the specific site. |
+
+### Resulting `scope.yaml` shape (draft)
+
+```yaml
+target: https://staging.example.com
+environment: staging            # staging | production
+authorization:
+  owner: "Client Name"
+  reference: "signed-permission-2026-12-16.pdf"
+  valid_until: 2027-01-31
+allowed_hosts: [staging.example.com, api.staging.example.com]
+excluded_paths: [/admin/delete-all, /logout]
+test_accounts:
+  - { role: user,  username_env: SC_USER1, password_env: SC_PASS1 }
+  - { role: user,  username_env: SC_USER2, password_env: SC_PASS2 }   # second user, needed for IDOR checks
+  - { role: admin, username_env: SC_ADMIN, password_env: SC_ADMINPASS }
+payments: { provider: stripe, mode: test }
+production_purchases:            # R7: omit or enabled: false to keep C4 staging-only
+  enabled: true
+  approved_by: "Client Name"
+  approval_reference: "signed-purchase-approval-2026-12-16.pdf"
+  window: { start: 2026-12-20T09:00, end: 2026-12-20T12:00 }
+  payment_source: store_credit     # store_credit | gift_card | saved_method (prepared by the owner)
+  max_per_order: 5.00
+  max_total_spend: 50.00
+  max_orders: 15
+  currency: EUR
+  order_note: "SECURITY TEST - DO NOT SHIP"
+  allowed_checks: [C4.1, C4.2, C4.3, C4.5, C4.7, C4.11]
+limits: { rps: 5, max_requests: 20000, max_runtime_min: 120 }
+checks: { enable: [C1, C2, C3, C4, C7], disable: [C6.5] }
+on_doubtful: ask                 # ask (prompt the expert) | skip (void all doubtful) | pre_approved
+pre_approved_checks: []          # with on_doubtful: pre_approved, doubtful actions of these check IDs may proceed unattended
+```
+
+Credentials are read from environment variables, never stored in the scope file or the reports.
+
+---
+
+## 7. Config review (owner-reported, not probed)
+
+Some of the most important questions cannot be answered by testing a site from the outside — the answers live on the server, not in what the site sends back. The agent handles these as a short questionnaire the owner answers, or by reading server config / running read-only commands **if** the owner grants access. Every item here is labelled **owner-reported** (or **verified via access**) in the report, kept separate from the probed findings so nothing is overstated.
+
+| ID | Question | How confirmed | Maps to your item |
+|----|----------|---------------|-------------------|
+| K1 | How are passwords stored? Strong one-way hash (bcrypt/scrypt/argon2), salted, no plaintext or reversible encryption anywhere (DB, logs, backups) | Owner answer; verified by reading auth code / a DB sample if access given. Black-box hints come from C2.14. | #14 |
+| K2 | Are there backups? Taken regularly, stored off the main server, encrypted, and **restore actually tested** | Owner answer; verified by seeing the backup config/schedule if access given | #15 |
+| K3 | Is there logging? Auth events, admin actions and errors logged, kept long enough, protected from tampering, and no secrets/PII written to logs | Owner answer; verified by sampling log config if access given | #16 |
+| K4 | Is there monitoring/alerting? Someone or something is alerted on spikes, repeated failures, downtime | Owner answer | #16 |
+| K5 | Secrets management: API keys/DB passwords in a vault or env, **not** committed to the code repo; rotated after staff leave | Owner answer; C1.3 covers only what leaks to the client side | #1 (server side) |
+| K6 | Patch process: OS, framework and dependencies updated on a known cadence | Owner answer; C1.2 covers versions visible from outside | — |
+| K7 | Incident plan: who is called, how the site is taken offline, how customers are told | Owner answer | — |
+
+This phase is optional per run (`config_review: ask | skip | via_access` in `scope.yaml`). When skipped, the report says these areas were not assessed rather than implying they passed.

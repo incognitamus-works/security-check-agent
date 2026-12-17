@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+
+# Run output: evidence, audit logs and reports can contain target data.
+runs/
+*.sqlite
+*.db
+
+# Real scope files and secrets stay local. Only examples are committed.
+scope.yaml
+scopes/
+.env
+.env.*

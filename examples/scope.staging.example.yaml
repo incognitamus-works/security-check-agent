@@ -1,0 +1,20 @@
+# Example scope for a staging run. Copy to scope.yaml (git-ignored) and fill in.
+# Credentials are read from the environment variables named below, never written here.
+target: https://staging.example.com
+environment: staging
+authorization:
+  owner: "Client Name"
+  reference: "signed-permission-2026-12-16.pdf"
+  valid_until: 2027-01-31
+allowed_hosts: [staging.example.com, api.staging.example.com]
+excluded_paths: [/admin/delete-all, /logout]
+test_accounts:
+  - { role: user,  username_env: SC_USER1, password_env: SC_PASS1 }
+  - { role: user,  username_env: SC_USER2, password_env: SC_PASS2 }   # second user, for IDOR checks
+  - { role: admin, username_env: SC_ADMIN, password_env: SC_ADMINPASS }
+payments: { provider: stripe, mode: test }
+limits: { rps: 5, max_requests: 20000, max_runtime_min: 120 }
+checks: { enable: [C1, C2, C3, C4, C7], disable: [C6.5] }
+on_doubtful: ask                 # ask | skip | pre_approved
+pre_approved_checks: []
+config_review: ask               # ask | skip | via_access
