@@ -4,7 +4,7 @@ An agent that audits a website **you own or are authorized in writing to test**,
 
 > **Authorized, defensive use only.** This tool exists to help site owners find and fix weaknesses. It refuses to run without a scope file naming the owner's written authorization, and scope limits are enforced in code, not by prompt. Testing systems you are not authorized to test is illegal in most countries. Don't.
 
-**Status:** early development. The safety core, do-no-harm gate, evidence store, read-only recon and the orchestrator loop are built; no check modules are installed yet, so a run reports every check as not applicable, each with a reason. See [PLAN.md](PLAN.md) for the full design and build steps.
+**Status:** early development. The safety core, do-no-harm gate, evidence store, read-only recon, the orchestrator loop and the first passive check modules (exposed files, headers, CORS, redirects, third-party scripts, error pages, mail DNS, TLS, nuclei) are built. Checks that need logging in or changing data come next. See [PLAN.md](PLAN.md) for the full design and build steps.
 
 | Step | What | State |
 |------|------|-------|
@@ -16,7 +16,8 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B5 | Evidence store with redaction at capture (no tokens, cookies or PII on disk), `seccheck evidence verify` | Done |
 | B6 | Recon: read-only crawl (HTTP or headless browser), JS endpoint and route extraction, forms, flows, tech stack → `sitemap.json`; `seccheck recon` | Done |
 | B7 | Orchestrator loop: plan from the site map, run modules, verify each finding, chain findings (C8.3), site content kept as data (R11) → `results.json`; `seccheck run` | Done |
-| B8+ | Check modules, reports | Planned |
+| B8 | First check modules, passive and production-safe: C1 exposure, C7 client-side, C8.4 mail DNS, C8.5 TLS; nuclei in a Docker sandbox behind the scoping proxy | Done |
+| B9+ | Reports, login, access-control and money checks | Planned |
 
 ## How it stays safe
 
@@ -74,6 +75,12 @@ Full run: recon, plan, run the installed check modules, verify and chain finding
 .venv\Scripts\seccheck run lab\scope.juiceshop.yaml --env-file lab\.env.lab
 ```
 
+For C1.2, nuclei runs in Docker on a network whose only way out is the scoping proxy. Set it up once (pulls a pinned 1.3 GB image and the templates); without it, C1.2 checks version headers only, and `--no-nuclei` skips it:
+
+```powershell
+.venv\Scripts\seccheck tools nuclei-setup
+```
+
 `--sitemap runs\<id>\sitemap.json` reuses an earlier recon instead of crawling again. With `on_doubtful: ask`, doubtful actions are asked about in the terminal; `--no-prompt`, or a run with nobody at the terminal, skips them.
 
 See [lab/README.md](lab/README.md).
@@ -87,13 +94,14 @@ src/seccheck/
   models/   scope.yaml schema, check catalog (86 checks), findings, run results
   safety/   scope guard, DNS pinning, rate limit, budget, kill switch, audit log,
             scoped HTTP/TCP, scoping proxy, do-no-harm gate and permits
-  checks/   check-module interface and registry, applicability planner
+  checks/   check-module interface and registry, applicability planner, and the
+            modules: exposure (C1), nuclei (C1.2), client_side (C7), mail_tls (C8.4/C8.5)
   orchestrator/  run loop, verification, chaining rules (C8.3), advisor and
             untrusted-content fencing (R11)
   evidence/ evidence store with redaction at capture
   recon/    crawler, HTML/JS parsing, feature and flow detection, site map
   lab/      callback server, test inbox client, lab account setup
-  tools/    scoped headless browser, external scanner settings
+  tools/    scoped headless browser, external scanner settings, nuclei Docker sandbox
   cli.py    seccheck command
 examples/   example scope files
 lab/        Docker test lab and its scope files

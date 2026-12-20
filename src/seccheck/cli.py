@@ -1,4 +1,4 @@
-"""seccheck command line: `validate`, `checks`, `lab` (the local test lab, B4), `evidence` (B5), `recon` (B6) and `run` (B7)."""
+"""seccheck command line: `validate`, `checks`, `lab` (the local test lab, B4), `evidence` (B5), `recon` (B6), `run` (B7) and `tools` (B8)."""
 
 from __future__ import annotations
 
@@ -18,6 +18,8 @@ lab_app = typer.Typer(add_completion=False, help="Local test lab: Juice Shop, DV
 app.add_typer(lab_app, name="lab")
 evidence_app = typer.Typer(add_completion=False, help="Evidence store of a run.")
 app.add_typer(evidence_app, name="evidence")
+tools_app = typer.Typer(add_completion=False, help="External scanners (nuclei in a Docker sandbox).")
+app.add_typer(tools_app, name="tools")
 
 LAB_DIR = Path(__file__).resolve().parents[2] / "lab"
 
@@ -210,6 +212,7 @@ def run_cmd(
     browser: bool = typer.Option(True, "--browser/--no-browser", help="Recon in headless Chromium (needed for single-page apps)"),
     max_pages: int = typer.Option(60, help="Recon stops after this many pages"),
     prompt: bool = typer.Option(True, "--prompt/--no-prompt", help="Ask in the terminal about doubtful actions (on_doubtful: ask)"),
+    nuclei: bool = typer.Option(True, "--nuclei/--no-nuclei", help="Run nuclei (Docker) for C1.2"),
     runs_dir: Path = typer.Option(Path("runs"), help="Where run folders are created"),
 ) -> None:
     """Full run: recon, plan, run the installed check modules, verify, chain; writes runs/<id>/results.json."""
@@ -228,7 +231,10 @@ def run_cmd(
             typer.secho(f"cannot read site map {sitemap}: {e}", fg=typer.colors.RED, err=True)
             raise typer.Exit(1) from None
 
-    registry = ModuleRegistry(installed_modules())
+    from seccheck.checks.nuclei import NucleiModule
+
+    modules = [NucleiModule(use_nuclei=False) if isinstance(m, NucleiModule) and not nuclei else m for m in installed_modules()]
+    registry = ModuleRegistry(modules)
     interactive = prompt and scope.on_doubtful == "ask" and sys.stdin.isatty()
     approver = ConsoleApprover() if interactive else NoApprover()
 
@@ -273,6 +279,32 @@ def run_cmd(
     if result.stopped:
         typer.secho(f"run stopped early: {result.stopped}", fg=typer.colors.YELLOW)
     typer.secho(f"results: {ctx.run_dir / 'results.json'}", fg=typer.colors.GREEN)
+
+
+@tools_app.command("nuclei-setup")
+def nuclei_setup() -> None:
+    """Pull the pinned nuclei and relay images and download or update nuclei's templates (needs internet)."""
+    from seccheck.tools import docker_nuclei as dn
+
+    typer.echo(f"nuclei {dn.NUCLEI_VERSION}: pulling images if missing, then updating templates in volume {dn.TEMPLATES_VOLUME}...")
+    try:
+        msg = asyncio.run(dn.setup_templates())
+    except dn.NucleiUnavailableError as e:
+        typer.secho(str(e), fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from None
+    typer.secho(f"ready: {msg}", fg=typer.colors.GREEN)
+
+
+@tools_app.command("status")
+def tools_status() -> None:
+    """Say whether nuclei can run."""
+    from seccheck.tools import docker_nuclei as dn
+
+    reason = asyncio.run(dn.unavailable_reason())
+    if reason:
+        typer.secho(reason, fg=typer.colors.YELLOW)
+        raise typer.Exit(1)
+    typer.secho(f"nuclei {dn.NUCLEI_VERSION} ready (Docker sandbox, templates in {dn.TEMPLATES_VOLUME})", fg=typer.colors.GREEN)
 
 
 @evidence_app.command("verify")

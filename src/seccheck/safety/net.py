@@ -17,7 +17,10 @@ in build step B2, which applies the same SafetyContext.
 from __future__ import annotations
 
 import asyncio
+import ssl
 import time
+import warnings
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -239,3 +242,115 @@ class ScopedTcp:
             duration_ms=(time.perf_counter() - t0) * 1000, nbytes=len(data),
         )  # fmt: skip
         return data
+
+
+@dataclass(frozen=True)
+class TlsResult:
+    """What a TLS handshake showed. ``error`` is set if the handshake failed (``local_error`` if it
+    failed on our side: this Python's OpenSSL can't offer what was asked, so nothing was tested)."""
+
+    version: str | None = None
+    cipher: str | None = None
+    cert_der: bytes | None = None
+    verified: bool = False
+    error: str | None = None
+    local_error: bool = False
+
+
+async def tls_handshake(
+    ctx: SafetyContext,
+    host: str,
+    port: int,
+    *,
+    check_id: str,
+    verify: bool = True,
+    min_version: ssl.TLSVersion | None = None,
+    max_version: ssl.TLSVersion | None = None,
+    timeout: float = 8.0,
+    tool: str = "tls",
+) -> TlsResult:
+    """C8.5: a TLS handshake (what any browser does on an HTTPS visit), then close. No request is sent.
+
+    Only web ports and the target's own port, so it can't be pointed at other services.
+    Same order as every request: kill switch, scope guard, DNS pin, budget, rate limit, audit.
+    """
+    from seccheck.safety.guard import WEB_PORTS
+
+    where = dict(tool=tool, check_id=check_id, method="TLS", target=f"tls://{host}:{port}")
+    try:
+        ctx.kill.check()
+    except RunStoppedError as e:
+        ctx.audit.event(ctx.run_id, "refused_stopped", **where, detail=str(e))
+        raise
+    from urllib.parse import urlsplit
+
+    target_port = urlsplit(ctx.scope.target).port
+    if port not in WEB_PORTS and port != target_port:
+        ctx.audit.event(ctx.run_id, "blocked", **where, detail="TLS handshakes only on web ports")
+        raise OutOfScopeError(f"tls://{host}:{port}: TLS handshakes only on web ports")
+    decision = ctx.guard.check_tcp(host, port)
+    if not decision:
+        ctx.audit.event(ctx.run_id, "blocked", **where, detail=decision.reason)
+        raise OutOfScopeError(f"tls://{host}:{port}: {decision.reason}")
+    try:
+        ip = await ctx.pinner.pin(host)
+    except OutOfScopeError as e:
+        ctx.audit.event(ctx.run_id, "blocked", **where, detail=str(e))
+        raise
+
+    sslctx = ssl.create_default_context() if verify else ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    if not verify:
+        sslctx.check_hostname = False
+        sslctx.verify_mode = ssl.CERT_NONE
+    if min_version is not None or max_version is not None:
+        try:
+            sslctx.set_ciphers("ALL:@SECLEVEL=0")  # let old protocols be offered at all
+            with warnings.catch_warnings():  # offering TLS 1.0/1.1 is the point: C8.5 tests if the server accepts them
+                warnings.simplefilter("ignore", DeprecationWarning)
+                if min_version is not None:
+                    sslctx.minimum_version = min_version
+                if max_version is not None:
+                    sslctx.maximum_version = max_version
+        except (ValueError, ssl.SSLError) as e:
+            return TlsResult(error=f"this Python can't offer that TLS version: {e}", local_error=True)
+
+    try:
+        ctx.budget.acquire()
+    except BudgetExceededError as e:
+        ctx.audit.event(ctx.run_id, "refused_budget", **where, detail=str(e))
+        raise
+    await ctx.limiter.wait()
+    req_id = ctx.audit.event(ctx.run_id, "request", **where, detail={
+        "ip": ip, "verify": verify, "min": getattr(min_version, "name", None), "max": getattr(max_version, "name", None),
+    })  # fmt: skip
+    t0 = time.perf_counter()
+    writer = None
+    try:
+        _, writer = await asyncio.wait_for(
+            asyncio.open_connection(ip, port, ssl=sslctx, server_hostname=host), timeout
+        )
+        sslobj = writer.get_extra_info("ssl_object")
+        result = TlsResult(
+            version=sslobj.version() if sslobj else None,
+            cipher=(sslobj.cipher() or (None,))[0] if sslobj else None,
+            cert_der=sslobj.getpeercert(binary_form=True) if sslobj else None,
+            verified=verify,
+        )
+    except ssl.SSLError as e:
+        local = "NO_PROTOCOLS_AVAILABLE" in str(e) or ("UNSUPPORTED_PROTOCOL" in str(e) and "alert" not in str(e))
+        result = TlsResult(error=f"{type(e).__name__}: {e.reason or e}", local_error=local)
+    except (OSError, TimeoutError) as e:
+        result = TlsResult(error=f"{type(e).__name__}: {e}")
+    finally:
+        if writer is not None:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:  # noqa: BLE001
+                pass
+    ctx.audit.event(
+        ctx.run_id, "response" if result.error is None else "error", **where, ref_id=req_id,
+        duration_ms=(time.perf_counter() - t0) * 1000,
+        detail={"version": result.version, "error": result.error},
+    )  # fmt: skip
+    return result
