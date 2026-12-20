@@ -236,7 +236,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B3 | **Do-no-harm gate (R8) + applicability (R9):** safe/doubtful/unsafe classification, approval prompt, `on_doubtful` modes, skip log with reasons | Doubtful pauses; declined is skipped and logged; unsafe is never sent | Done |
 | B4 | **Test lab:** OWASP Juice Shop + DVWA in Docker, callback server (C5.4 / blind checks), test inbox (C2.4, C6.5), test accounts (2 users + admin) | Local targets up, with a `scope.yaml` for each | Done |
 | B5 | **Evidence store (A5)** with redaction at capture (R12) | Saved evidence contains no tokens, cookies or PII | Done |
-| B6 | **Recon (A2):** crawler, forms, JS endpoints, auth and checkout flows → site map | Juice Shop's site map lists its login, basket and API endpoints | |
+| B6 | **Recon (A2):** crawler, forms, JS endpoints, auth and checkout flows → site map | Juice Shop's site map lists its login, basket and API endpoints | Done |
 | B7 | **Orchestrator loop (A1):** plan from site map, run modules, chain findings, verify by re-running each finding; R11 handling | Runs end to end on Juice Shop with no modules and gives a "not applicable" list | |
 | B8 | **First modules:** C1, C7, C8.4, C8.5 (passive, production-safe) + nuclei wrapper | Finds Juice Shop's exposed files and missing headers | |
 | B9 | **Basic reporter (A6):** Markdown + JSON | A report comes out from B7–B8 | |
@@ -265,7 +265,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - A permit covers one exact method + URL (and a count), not the request body. A module that got approval for one body could send another to the same URL. Body-level matching can come with the evidence store (B5) if needed.
 - Gated requests through the browser are refused by the proxy (403) rather than inside Playwright's route, so the page sees a 403 instead of a network error.
 - The console approval prompt times out after 5 minutes (no answer = skipped). Not yet configurable in `scope.yaml`.
-- `plan_checks` takes the features recon found (`SiteFacts`); recon (B6) fills it in, and a `seccheck plan` command can come with B7.
+- ~~`plan_checks` takes the features recon found (`SiteFacts`)~~ Resolved in B6: `SiteMap.facts()` fills it in, and `seccheck recon` prints the resulting plan counts.
 
 **Carried forward from B4:**
 - The lab containers can reach the internet, so a real SSRF in Juice Shop could fetch outside the lab. Our own payloads only point at the callback server; an egress-blocked network for the targets can come with C5.4 (B14).
@@ -278,6 +278,15 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - `verify_evidence` / `seccheck evidence verify` re-scans saved evidence with the pattern rules and the scope's credentials. It can't see values the run learned (those exist only in memory), so it is a safety net, not proof.
 - Non-text bodies (images, archives, PDFs) are kept only as size + SHA-256, because they can't be redacted. A finding about a leaked file has to describe its contents in a redacted note.
 - Gate permits still match method + URL, not the body (from B3). The evidence store doesn't need body matching, so this stays open until a module needs it.
+
+**Carried forward from B6:**
+- Recon crawls logged out. Pages and XHRs behind a login (order history, the basket's real id) are only known from the JS bundles, not visited. A logged-in crawl needs the login POST to go through the do-no-harm gate; it comes with the orchestrator (B7) or C2 (B10).
+- Endpoints come from what pages request and what JS names. A path joined onto a variable the parser can't resolve (`this.host + "/x"`) is dropped, and the method of a JS-only endpoint is often unknown (`*`). Registration's `POST /api/Users` in Juice Shop is an example: the endpoint is listed, but not tied to the registration flow.
+- Features come from keywords and form shapes, so a site that names things unusually can hide a feature (false "not applicable"), and a keyword can over-match. Each feature lists its reasons in `sitemap.json` so this can be checked; B17's benchmark should measure it.
+- The browser waits for each page's load event plus a short settle time, not for "network idle", because apps that poll (socket.io) never go idle. XHRs that start later than that are missed.
+- Requests a page makes by itself that aren't GET (Juice Shop's socket.io POST) are refused by the proxy, so they show up as `refused_ungated` in the audit log during recon. That is expected.
+
+**Decided in B6:** recon = scoped httpx for robots.txt, sitemap.xml and scripts, plus either an HTML crawl (`--no-browser`) or the scoped Chromium (default), which renders each page, records XHR/fetch/WebSocket requests and visits the client-side routes found in JS. It only navigates with GET and never clicks or submits. Off-scope, excluded, logout, destructive-looking, redirect-to-off-scope and asset links are not followed, and each skip is listed with its reason. The site map (`runs/<id>/sitemap.json`) holds no form values or cookie values, and its URLs go through the B5 redactor (pattern rules plus every cookie value seen, but not test-account credentials, which recon never sends). Features keep their reasons, and flows (login, registration, password_reset, otp, oauth, basket, checkout, payment, coupon) list their routes, pages, endpoints and forms.
 
 **Decided in B5:** evidence = one append-only SQLite file per run (`runs/<id>/evidence.sqlite`) plus `evidence/E<n>.png` screenshots; ids are `E<n>`. All saving goes through `EvidenceStore.record_*`, which redacts first; there is no unredacted write path. Placeholders are `[REDACTED:<kind>#<tag>]`, where the tag is an HMAC under a per-run in-memory key, so equal values can be matched up within a run but not recovered from disk. Redaction leans towards over-redacting (e.g. every cookie value, any field named like a secret). httpx responses carry their audit "request" id (`seccheck.audit_id`) and proxy flows theirs, so each piece of evidence links back to the audit log.
 
