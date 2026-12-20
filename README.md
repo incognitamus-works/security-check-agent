@@ -4,7 +4,7 @@ An agent that audits a website **you own or are authorized in writing to test**,
 
 > **Authorized, defensive use only.** This tool exists to help site owners find and fix weaknesses. It refuses to run without a scope file naming the owner's written authorization, and scope limits are enforced in code, not by prompt. Testing systems you are not authorized to test is illegal in most countries. Don't.
 
-**Status:** early development. The safety core, do-no-harm gate, evidence store and read-only recon are built; no check modules run yet. See [PLAN.md](PLAN.md) for the full design and build steps.
+**Status:** early development. The safety core, do-no-harm gate, evidence store, read-only recon and the orchestrator loop are built; no check modules are installed yet, so a run reports every check as not applicable, each with a reason. See [PLAN.md](PLAN.md) for the full design and build steps.
 
 | Step | What | State |
 |------|------|-------|
@@ -15,7 +15,8 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B4 | Test lab: Juice Shop, DVWA, callback server, test inbox, test accounts | Done |
 | B5 | Evidence store with redaction at capture (no tokens, cookies or PII on disk), `seccheck evidence verify` | Done |
 | B6 | Recon: read-only crawl (HTTP or headless browser), JS endpoint and route extraction, forms, flows, tech stack → `sitemap.json`; `seccheck recon` | Done |
-| B7+ | Orchestrator, check modules, reports | Planned |
+| B7 | Orchestrator loop: plan from the site map, run modules, verify each finding, chain findings (C8.3), site content kept as data (R11) → `results.json`; `seccheck run` | Done |
+| B8+ | Check modules, reports | Planned |
 
 ## How it stays safe
 
@@ -67,6 +68,14 @@ Map a target (read-only; writes `runs/<id>/sitemap.json` and shows which checks 
 .venv\Scripts\seccheck recon lab\scope.juiceshop.yaml --env-file lab\.env.lab
 ```
 
+Full run: recon, plan, run the installed check modules, verify and chain findings. Writes `runs/<id>/results.json` with one outcome per check:
+
+```powershell
+.venv\Scripts\seccheck run lab\scope.juiceshop.yaml --env-file lab\.env.lab
+```
+
+`--sitemap runs\<id>\sitemap.json` reuses an earlier recon instead of crawling again. With `on_doubtful: ask`, doubtful actions are asked about in the terminal; `--no-prompt`, or a run with nobody at the terminal, skips them.
+
 See [lab/README.md](lab/README.md).
 
 Copy an example from [`examples/`](examples/) to `scope.yaml` to write your own. Real scope files are git-ignored.
@@ -75,10 +84,12 @@ Copy an example from [`examples/`](examples/) to `scope.yaml` to write your own.
 
 ```
 src/seccheck/
-  models/   scope.yaml schema, check catalog (86 checks), findings
+  models/   scope.yaml schema, check catalog (86 checks), findings, run results
   safety/   scope guard, DNS pinning, rate limit, budget, kill switch, audit log,
             scoped HTTP/TCP, scoping proxy, do-no-harm gate and permits
-  checks/   applicability planner (preconditions for every check)
+  checks/   check-module interface and registry, applicability planner
+  orchestrator/  run loop, verification, chaining rules (C8.3), advisor and
+            untrusted-content fencing (R11)
   evidence/ evidence store with redaction at capture
   recon/    crawler, HTML/JS parsing, feature and flow detection, site map
   lab/      callback server, test inbox client, lab account setup

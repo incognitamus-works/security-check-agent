@@ -48,6 +48,10 @@ class Finding(BaseModel):
     recommendation: str
     evidence_ids: list[str] = Field(default_factory=list)
     chained_from: list[str] = Field(default_factory=list, description="Finding IDs combined into this one (C8.3).")
+    tags: list[str] = Field(
+        default_factory=list, description="Short signals for chaining, e.g. 'user_enumeration' (C8.3 rules match these and check ids)."
+    )
+    verification_note: str | None = None
     found_at: datetime
 
     @field_validator("check_id")

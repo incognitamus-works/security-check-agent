@@ -160,6 +160,7 @@ class HarmGate:
         self._now = now
         self._ask_lock = asyncio.Lock()  # one question on screen at a time
         self.skips: list[SkipRecord] = []
+        self.allowed: list[str] = []  # check id of every allowed action, so a partly skipped check isn't reported as skipped
 
     @property
     def mode(self) -> str:
@@ -220,6 +221,7 @@ class HarmGate:
     # -- outcomes --------------------------------------------------------------
 
     def _allow(self, intent: ActionIntent, c: Classification, gate_id: int, by: str | None) -> GateDecision:
+        self.allowed.append(intent.check_id)
         if intent.method == "TCP" or needs_permit(intent.method, intent.url):
             self._ctx.permits.grant(
                 intent.method, intent.url, check_id=intent.check_id, gate_event_id=gate_id, uses=intent.repeat
