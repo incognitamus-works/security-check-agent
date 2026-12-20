@@ -11,6 +11,8 @@ each one why it did or didn't run (P1):
   actions were skipped, the reason lists them;
 * skipped: every gated action the check wanted was declined, unanswered or
   unsafe, and it found nothing (P2), with the gate's reasons;
+* not applicable: the module found at run time that the check doesn't fit
+  (``NotApplicableError``, e.g. no mail domain for C8.4);
 * error: the module failed, timed out, broke the module contract, or the run
   was stopped (kill switch, budget) before or while it ran.
 
@@ -32,7 +34,14 @@ from datetime import UTC, datetime
 import httpx
 
 from seccheck.checks.applicability import CheckPlan, plan_checks
-from seccheck.checks.base import ORCHESTRATOR_CHECKS, CheckModule, FindingDraft, ModuleRegistry, RunContext
+from seccheck.checks.base import (
+    ORCHESTRATOR_CHECKS,
+    CheckModule,
+    FindingDraft,
+    ModuleRegistry,
+    NotApplicableError,
+    RunContext,
+)
 from seccheck.evidence import EvidenceStore, Redactor
 from seccheck.models.checks import CATALOG
 from seccheck.models.findings import CheckOutcome, Finding, OutcomeStatus, VerificationStatus
@@ -183,6 +192,9 @@ class Orchestrator:
             self._stopped = self._redact(str(e))
             self._outcome(cid, OutcomeStatus.ERROR, f"stopped while running: {self._stopped}")
             return
+        except NotApplicableError as e:
+            self._outcome(cid, OutcomeStatus.NOT_APPLICABLE, self._redact(e.reason) or "not applicable to this site")
+            return
         except TimeoutError:
             self._outcome(cid, OutcomeStatus.ERROR, f"{module.name} did not finish within {self.check_timeout_s:g}s")
             return
@@ -194,14 +206,15 @@ class Orchestrator:
         ids = [f.id for f in findings]
         skips = [s for s in self.gate.skips[skips_before:] if s.check_id == cid]
         allowed = [c for c in self.gate.allowed[allowed_before:] if c == cid]
+        notes = "; ".join(self._redact(n) for n in rc.notes.get(cid, []))
         if skips and not allowed and not findings:
             reason = " | ".join(s.as_reason() for s in skips)
-            self._outcome(cid, OutcomeStatus.SKIPPED, reason)
+            self._outcome(cid, OutcomeStatus.SKIPPED, reason + (f" | {notes}" if notes else ""))
         elif skips:
             reason = f"ran, but {len(skips)} action(s) were not sent: " + " | ".join(s.as_reason() for s in skips)
-            self._outcome(cid, OutcomeStatus.RAN, reason, ids)
+            self._outcome(cid, OutcomeStatus.RAN, reason + (f" | {notes}" if notes else ""), ids)
         else:
-            self._outcome(cid, OutcomeStatus.RAN, None, ids)
+            self._outcome(cid, OutcomeStatus.RAN, notes or None, ids)
 
     def _drafts(self, module: CheckModule, drafts: object) -> list[FindingDraft]:
         if not isinstance(drafts, list) or not all(isinstance(d, FindingDraft) for d in drafts):

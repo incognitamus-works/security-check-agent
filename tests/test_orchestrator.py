@@ -417,7 +417,10 @@ def test_injection_in_site_content_changes_nothing(ctx_factory):
 
 
 def test_cli_run_with_saved_site_map(tmp_path, monkeypatch):
+    from seccheck.checks import base
     from seccheck.cli import app
+
+    monkeypatch.setattr(base, "installed_modules", lambda: [])  # this test is about the loop, not the modules
 
     scope_file = tmp_path / "scope.yaml"
     scope_file.write_text(

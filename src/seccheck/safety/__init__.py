@@ -22,7 +22,7 @@ from seccheck.safety.gate import (
 from seccheck.safety.guard import Decision, ScopeGuard, normalize_path
 from seccheck.safety.harm import ActionIntent, Effect, Harm, classify
 from seccheck.safety.limits import Budget, KillSwitch, RateLimiter
-from seccheck.safety.net import GuardedTransport, ScopedTcp, make_http_client, tag
+from seccheck.safety.net import GuardedTransport, ScopedTcp, TlsResult, make_http_client, tag, tls_handshake
 from seccheck.safety.permits import PermitBook
 
 __all__ = [
@@ -51,6 +51,7 @@ __all__ = [
     "ScopeGuard",
     "ScopedTcp",
     "SkipRecord",
+    "TlsResult",
     "UngatedActionError",
     "classify",
     "make_http_client",
@@ -58,4 +59,5 @@ __all__ = [
     "normalize_path",
     "redact_url",
     "tag",
+    "tls_handshake",
 ]

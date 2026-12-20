@@ -42,6 +42,19 @@ if TYPE_CHECKING:
 ORCHESTRATOR_CHECKS = frozenset({"C8.3"})
 
 
+class NotApplicableError(Exception):
+    """Raised by ``run`` when the module finds, at run time, that its check doesn't fit this site.
+
+    The check is reported as not applicable with this reason (P1), e.g. "the target is an IP
+    address, so it has no mail domain" for C8.4. Use it only before sending anything that
+    could matter; it is not a way to hide errors.
+    """
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
 @dataclass(frozen=True)
 class FindingDraft:
     """What a module found. The orchestrator adds the id, check id, time and verification status."""
@@ -75,10 +88,15 @@ class RunContext:
     gate: HarmGate
     evidence: EvidenceStore
     scratch: dict[str, object] = field(default_factory=dict)  # modules may share state (e.g. a logged-in session)
+    notes: dict[str, list[str]] = field(default_factory=dict)  # check id -> notes for its outcome
 
     @property
     def scope(self) -> Scope:
         return self.safety.scope
+
+    def note(self, check_id: str, text: str) -> None:
+        """Say something about how a check ran ("nuclei not available; header checks only"). Goes in the report."""
+        self.notes.setdefault(check_id, []).append(text)
 
 
 class CheckModule(ABC):
@@ -137,5 +155,10 @@ class ModuleRegistry:
 
 
 def installed_modules() -> list[CheckModule]:
-    """The modules shipped with seccheck. Empty until B8 adds the first ones."""
-    return []
+    """The modules shipped with seccheck."""
+    from seccheck.checks.client_side import ClientSideModule
+    from seccheck.checks.exposure import ExposureModule
+    from seccheck.checks.mail_tls import MailTlsModule
+    from seccheck.checks.nuclei import NucleiModule
+
+    return [ExposureModule(), NucleiModule(), ClientSideModule(), MailTlsModule()]
