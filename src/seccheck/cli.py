@@ -1,16 +1,17 @@
-"""seccheck command line: `validate`, `checks`, `lab` (the local test lab, B4), `evidence` (B5) and `recon` (B6)."""
+"""seccheck command line: `validate`, `checks`, `lab` (the local test lab, B4), `evidence` (B5), `recon` (B6) and `run` (B7)."""
 
 from __future__ import annotations
 
 import asyncio
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import typer
 
 from seccheck.models.checks import CATALOG, CATEGORIES, ProdMode
-from seccheck.models.scope import ScopeError, load_scope, scope_problems
+from seccheck.models.scope import Scope, ScopeError, load_scope, scope_problems
 
 app = typer.Typer(add_completion=False, help="Authorized website security audit agent (defensive use only).")
 lab_app = typer.Typer(add_completion=False, help="Local test lab: Juice Shop, DVWA, callback server, test inbox.")
@@ -135,6 +136,30 @@ def lab_down(volumes: bool = typer.Option(False, "--volumes", help="Also delete 
     _compose("down", *(["--volumes"] if volumes else []))
 
 
+def _scope_for_run(scope_file: Path, env_file: Path | None) -> tuple[Scope, dict[str, str]]:
+    """Load the scope and credentials, or exit: the agent refuses to run on a scope with errors (R1)."""
+    from seccheck.lab.setup import load_env_file
+
+    try:
+        scope = load_scope(scope_file)
+    except ScopeError as e:
+        typer.secho(f"INVALID  {scope_file}", fg=typer.colors.RED, err=True)
+        for msg in e.messages:
+            typer.echo(f"  error: {msg}", err=True)
+        raise typer.Exit(1) from None
+    if env_file is not None and not env_file.exists():
+        typer.secho(f"env file not found: {env_file}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1)
+    env = {**os.environ, **(load_env_file(env_file) if env_file else {})}
+    problems = scope_problems(scope, env=env)
+    if problems.errors:
+        typer.secho(f"refusing to run: {scope_file} has errors (seccheck validate)", fg=typer.colors.RED, err=True)
+        for msg in problems.errors:
+            typer.echo(f"  error: {msg}", err=True)
+        raise typer.Exit(1)
+    return scope, env
+
+
 @app.command()
 def recon(
     scope_file: Path = typer.Argument(..., help="Path to scope.yaml"),
@@ -147,25 +172,11 @@ def recon(
     import asyncio as _asyncio
 
     from seccheck.checks.applicability import plan_checks
-    from seccheck.lab.setup import load_env_file
     from seccheck.models.findings import OutcomeStatus
     from seccheck.recon import ReconLimits, run_recon
     from seccheck.safety import SafetyContext
 
-    try:
-        scope = load_scope(scope_file)
-    except ScopeError as e:
-        typer.secho(f"INVALID  {scope_file}", fg=typer.colors.RED, err=True)
-        for msg in e.messages:
-            typer.echo(f"  error: {msg}", err=True)
-        raise typer.Exit(1) from None
-    env = {**os.environ, **(load_env_file(env_file) if env_file else {})}
-    problems = scope_problems(scope, env=env)
-    if problems.errors:
-        typer.secho(f"refusing to run: {scope_file} has errors (seccheck validate)", fg=typer.colors.RED, err=True)
-        for msg in problems.errors:
-            typer.echo(f"  error: {msg}", err=True)
-        raise typer.Exit(1)
+    scope, env = _scope_for_run(scope_file, env_file)
 
     ctx = SafetyContext.create(scope, runs_dir=runs_dir)
     typer.echo(f"run {ctx.run_id}: recon of {scope.target} ({'browser' if browser else 'http'}); to stop, create the file {ctx.run_dir / 'STOP'}")
@@ -189,6 +200,79 @@ def recon(
     na = plan.by_status(OutcomeStatus.NOT_APPLICABLE)
     typer.echo(f"checks: {len(plan.to_run)} applicable, {len(na)} not applicable, "
                f"{len(plan.by_status(OutcomeStatus.DISABLED))} disabled, {len(plan.by_status(OutcomeStatus.BLOCKED_BY_TIER))} blocked by tier")
+
+
+@app.command("run")
+def run_cmd(
+    scope_file: Path = typer.Argument(..., help="Path to scope.yaml"),
+    env_file: Path | None = typer.Option(None, help="KEY=VALUE file with test-account credentials, e.g. lab/.env.lab"),
+    sitemap: Path | None = typer.Option(None, help="Reuse a site map from an earlier `seccheck recon` instead of crawling again"),
+    browser: bool = typer.Option(True, "--browser/--no-browser", help="Recon in headless Chromium (needed for single-page apps)"),
+    max_pages: int = typer.Option(60, help="Recon stops after this many pages"),
+    prompt: bool = typer.Option(True, "--prompt/--no-prompt", help="Ask in the terminal about doubtful actions (on_doubtful: ask)"),
+    runs_dir: Path = typer.Option(Path("runs"), help="Where run folders are created"),
+) -> None:
+    """Full run: recon, plan, run the installed check modules, verify, chain; writes runs/<id>/results.json."""
+    from seccheck.checks.base import ModuleRegistry, installed_modules
+    from seccheck.models.findings import OutcomeStatus
+    from seccheck.orchestrator import SiteMapMismatchError, run_orchestrator
+    from seccheck.recon import ReconLimits, SiteMap
+    from seccheck.safety import ConsoleApprover, NoApprover, SafetyContext
+
+    scope, env = _scope_for_run(scope_file, env_file)
+    sm = None
+    if sitemap is not None:
+        try:
+            sm = SiteMap.load(sitemap)
+        except (OSError, ValueError) as e:
+            typer.secho(f"cannot read site map {sitemap}: {e}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(1) from None
+
+    registry = ModuleRegistry(installed_modules())
+    interactive = prompt and scope.on_doubtful == "ask" and sys.stdin.isatty()
+    approver = ConsoleApprover() if interactive else NoApprover()
+
+    ctx = SafetyContext.create(scope, runs_dir=runs_dir)
+    ctx.kill.install_sigint()
+    typer.echo(f"run {ctx.run_id}: {scope.target} ({scope.environment.value}); to stop, press Ctrl+C or create {ctx.run_dir / 'STOP'}")
+    typer.echo(f"  modules: {len(registry.modules())} installed, covering {len(registry.available())} checks")
+    if scope.on_doubtful == "ask" and not interactive:
+        typer.secho("  doubtful actions will be skipped: nobody is at the terminal to approve them", fg=typer.colors.YELLOW)
+    try:
+        result = asyncio.run(run_orchestrator(
+            ctx, sm, registry=registry, env=env, approver=approver,
+            **({} if sm else {"browser": browser, "limits": ReconLimits(max_pages=max_pages)}),
+        ))  # fmt: skip
+    except SiteMapMismatchError as e:
+        typer.secho(str(e), fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from None
+    finally:
+        ctx.close()
+
+    r = result.recon
+    typer.echo(f"recon ({r.mode}): pages {r.pages}, endpoints {r.endpoints} ({r.api_endpoints} API); "
+               f"flows: {', '.join(r.flows) or 'none'}")
+    counts = {s: len(result.by_status(s)) for s in OutcomeStatus}
+    typer.echo("checks: " + ", ".join(f"{n} {s.value.replace('_', ' ')}" for s, n in counts.items() if n))
+    if result.findings:
+        typer.secho(f"findings: {len(result.findings)}", bold=True)
+        for f in result.findings:
+            typer.echo(f"  {f.id:<4} {f.severity.value:<8} {f.status.value:<14} {f.check_id:<6} {f.title}")
+    else:
+        typer.echo("findings: none")
+    for status in (OutcomeStatus.SKIPPED, OutcomeStatus.ERROR):
+        for o in result.by_status(status):
+            typer.secho(f"  {status.value}: {o.check_id} {o.reason}", fg=typer.colors.YELLOW)
+
+    typer.secho("not applicable:", bold=True)
+    by_reason: dict[str, list[str]] = {}
+    for o in result.by_status(OutcomeStatus.NOT_APPLICABLE):
+        by_reason.setdefault(o.reason or "", []).append(o.check_id)
+    for reason, ids in sorted(by_reason.items(), key=lambda kv: -len(kv[1])):
+        typer.echo(f"  {reason}: {', '.join(ids)}")
+    if result.stopped:
+        typer.secho(f"run stopped early: {result.stopped}", fg=typer.colors.YELLOW)
+    typer.secho(f"results: {ctx.run_dir / 'results.json'}", fg=typer.colors.GREEN)
 
 
 @evidence_app.command("verify")
