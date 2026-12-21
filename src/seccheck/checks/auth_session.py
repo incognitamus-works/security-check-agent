@@ -21,9 +21,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -75,6 +78,9 @@ class Session:
     set_cookies: list[dict[str, Any]] = field(default_factory=list)  # name + flags only (no values), safe to report
     evidence_id: str | None = None
     detail: str = ""
+    # Id-like values the login response gave this account (e.g. Juice Shop's basket id "bid").
+    # Used by C3 to know which objects belong to which test account; never enumerated past.
+    ids: dict[str, str] = field(default_factory=dict)
 
     @property
     def authenticated(self) -> bool:
@@ -112,6 +118,22 @@ def _extract_token(body: Any) -> tuple[str | None, str]:
             if isinstance(val, str) and val:
                 return val, f"body:{key}"
     return None, ""
+
+
+def _extract_ids(body: Any) -> dict[str, str]:
+    """Id-like scalar values in a login body (top level and the usual nests): ``id``, ``bid``, ``userId``..."""
+    if not isinstance(body, dict):
+        return {}
+    containers = [body] + [body[n] for n in ("authentication", "data", "result", "user") if isinstance(body.get(n), dict)]
+    out: dict[str, str] = {}
+    for c in containers:
+        for key, val in c.items():
+            k = key.lower()
+            if not (k == "id" or k.endswith("id")) or isinstance(val, bool):
+                continue
+            if isinstance(val, int) or (isinstance(val, str) and 0 < len(val) <= 64 and val.replace("-", "").isalnum()):
+                out.setdefault(key, str(val))
+    return out
 
 
 def _identifier_field(rc: Any) -> str:
@@ -167,7 +189,7 @@ async def attempt_login(
     set_cookies = _set_cookie_flags(resp)
     ok = resp.status_code < 400 and (token is not None or bool(cookies))
     return Session(cred, ok=ok, status=resp.status_code, token=token, token_source=source,
-                   cookies=cookies, set_cookies=set_cookies, evidence_id=ev,
+                   cookies=cookies, set_cookies=set_cookies, evidence_id=ev, ids=_extract_ids(parsed) if ok else {},
                    detail="" if ok else f"no session established (HTTP {resp.status_code})")  # fmt: skip
 
 
@@ -205,6 +227,49 @@ async def login(rc: Any, cred: Credential, check_id: str = "C2.6") -> Session:
             break
     rc.scratch[key] = session
     return session
+
+
+@contextlib.contextmanager
+def isolated_jar(rc: Any) -> Iterator[None]:
+    """Run a block with an empty cookie jar on ``rc.http`` and put the old cookies back afterwards.
+
+    The scoped client has one jar for the whole run. Checks that act as several test accounts (C3)
+    use this so one account's cookies never ride on another account's (or a logged-out) request,
+    and so the rest of the run sees the jar as it was.
+    """
+    saved = list(rc.http.cookies.jar)
+    rc.http.cookies.clear()
+    try:
+        yield
+    finally:
+        rc.http.cookies.clear()
+        for c in saved:
+            rc.http.cookies.jar.set_cookie(c)
+
+
+async def login_isolated(rc: Any, cred: Credential, check_id: str) -> Session:
+    """``login`` with an empty jar, so the Session's cookie snapshot holds only this account's cookies.
+
+    Call inside ``isolated_jar``. A session already cached by another check is reused as is.
+    """
+    if isinstance(rc.scratch.get(f"session:{cred.username}"), Session):
+        return await login(rc, cred, check_id)
+    rc.http.cookies.clear()
+    return await login(rc, cred, check_id)
+
+
+def identity_headers(rc: Any, session: Session | None) -> dict[str, str]:
+    """Load ``session``'s cookies into the (isolated) jar and return its auth headers. None: logged out.
+
+    Call inside ``isolated_jar``; every request after it until the next call goes out as this identity.
+    """
+    rc.http.cookies.clear()
+    if session is None:
+        return {}
+    host = urlsplit(rc.scope.target).hostname or ""
+    for name, value in session.cookies.items():
+        rc.http.cookies.set(name, value, domain=host)
+    return {"Authorization": f"Bearer {session.token}"} if session.token else {}
 
 
 def session_cookie_names(rc: Any) -> list[str]:
