@@ -156,9 +156,10 @@ class ModuleRegistry:
 
 def installed_modules() -> list[CheckModule]:
     """The modules shipped with seccheck."""
+    from seccheck.checks.auth import AuthModule
     from seccheck.checks.client_side import ClientSideModule
     from seccheck.checks.exposure import ExposureModule
     from seccheck.checks.mail_tls import MailTlsModule
     from seccheck.checks.nuclei import NucleiModule
 
-    return [ExposureModule(), NucleiModule(), ClientSideModule(), MailTlsModule()]
+    return [ExposureModule(), NucleiModule(), ClientSideModule(), MailTlsModule(), AuthModule()]
