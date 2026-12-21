@@ -242,7 +242,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B9 | **Basic reporter (A6):** Markdown + JSON | A report comes out from B7–B8 | Done (`seccheck report`, written at the end of `seccheck run`; audit log hash chain) |
 | B10 | **C2** authentication (test accounts from environment variables) | Finds Juice Shop's login weaknesses | Done for C2.1, C2.3, C2.6, C2.10 + the gated-login foundation; C2.4/5/7/8/9/11-14 and logged-in crawl carried forward |
 | B11 | **C3** access control | Finds Juice Shop's cross-user data access | Done for C3.1, C3.2, C3.4 (basket IDOR and two user listings found on Juice Shop); C3.3/C3.5/C3.6 and the logged-in browser crawl carried forward |
-| B12 | **C4** money logic on staging with payment test mode | Finds Juice Shop's basket and coupon bugs | |
+| B12 | **C4** money logic on staging with payment test mode | Finds Juice Shop's basket and coupon bugs | Done for C4.0, C4.2, C4.3 (negative/zero/fractional quantities and a coupon endpoint that acts on another account's basket found on Juice Shop); the rest of C4 and the race-burst allowance carried forward |
 | B13 | **R7** production purchases: spend ledger, caps, refunds, reconciliation table | Dry run against a fake shop stays within caps and refunds every order | |
 | B14 | **C5, C6** (capped), rest of **C8** | Results on DVWA match its known issues | |
 | B15 | **C10** chatbot module + **§7** config questionnaire | Tested against a small chatbot built for the lab | |
@@ -312,6 +312,16 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - C2.6 reads cookie flags from the login response and flags a body-returned token; logout-really-invalidates and session-fixation/timeout are not tested yet (logout often sits in `excluded_paths`).
 - C2.10 decodes the JWT locally (no forged token is sent): it reports `alg: none`, a missing `exp`, or a very long lifetime. Weak-secret cracking and forged-token acceptance (`alg:none`/key confusion actually accepted) are active checks, carried forward.
 - Logged-in crawling (promised to B10) is not done; it is the main input to C3 IDOR, so it moves to B11. Modules that need an authenticated session use `auth_session.login()` directly for now.
+
+**Carried forward from B12:**
+- Built: C4.0 (passive), C4.2 (quantity), C4.3 (coupon ownership). Not built: C4.1 price tampering, C4.4 races, C4.5 checkout skipping, C4.6–C4.15. The capped burst allowance for C4.4 (from B1) is still not added.
+- Nothing is ever checked out. C4.2 shows that the server *accepts* a bad quantity when the item is added, then removes the item. Whether a negative line actually lowers a paid total needs a checkout in payment test mode, which comes with C4.5 / B13.
+- C4.2 knows one request shape: POST `{ProductId, BasketId, quantity}` to a `…BasketItems`-style collection, with the basket id from the login response and a product id from the public product listing. Other shapes give "not assessed" in the notes, not a false "fine". It doesn't test quantity on *update* (PUT on an existing item) yet.
+- C4.3 only checks basket ownership, with a code that can't be valid. Reuse, stacking, applying after payment and expiry need real codes: a scope setting for coupon codes the owner provides (read from the environment, like test accounts) isn't built. No code is ever guessed, generated or forged. On Juice Shop the probe clears any coupon already on the two test baskets.
+- C4.0 sees only form fields and query parameters. Money fields in JSON bodies built by JavaScript (most SPAs, including Juice Shop) aren't visible to recon yet, so C4.0 lists the money endpoints and finds nothing there.
+- C4.2 and C4.3 raise "not applicable" on production. R7 (B13) decides how they may run there.
+
+**Decided in B12:** `MoneyModule` covers C4.0, C4.2 and C4.3. C4.0 sends nothing: it lists money flows from the site map and reports non-GET requests whose form/query fields name a price, total, discount, amount, cost or fee. C4.2 logs in one user test account and adds a product to its own basket, first with quantity 1 (shape check, then removed), then with -1, 0 and 1.5. Each accepted item is a finding and is deleted right away. C4.3 logs in both user test accounts and, as A, sends an invalid code (`SECCHECK-INVALID-<hex>`) for A's basket and for B's. Getting the same answer for both is reported as no ownership check. Every add, delete and coupon request is a gated `ActionIntent` (own test data, reversible), and verification runs the check again. Accounts are isolated with B11's `isolated_jar`/`identity_headers`.
 
 **Carried forward from B11:**
 - C3.3 (mass assignment) sends extra fields in writes, so it needs gated PUT/POSTs on the test accounts' own records and a way to undo them; C3.5 (multi-step bypass) and C3.6 (guessable links) aren't built. Their outcomes read "no check module installed for it yet".
