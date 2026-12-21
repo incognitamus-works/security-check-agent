@@ -426,7 +426,9 @@ def test_juice_shop_passive_modules(ctx_factory):
 
     env = load_env_file(LAB / ".env.lab")
     ctx = ctx_factory(load_scope(LAB / "scope.juiceshop.yaml"), resolver=None)
-    mods = [NucleiModule(use_nuclei=False) if isinstance(m, NucleiModule) else m for m in installed_modules()]
+    # This B8 test is about the passive, read-only modules; the gated auth module (B10) sends POSTs by design.
+    passive = [m for m in installed_modules() if m.name != "AuthModule"]
+    mods = [NucleiModule(use_nuclei=False) if isinstance(m, NucleiModule) else m for m in passive]
     res = run(run_orchestrator(ctx, env=env, browser=False, registry=ModuleRegistry(mods)))
     titles = {f.title: f for f in res.findings}
     for t in ("Directory listing is on: /ftp", "Directory listing is on: /encryptionkeys",
