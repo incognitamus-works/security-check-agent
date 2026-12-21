@@ -19,7 +19,8 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B8 | First check modules, passive and production-safe: C1 exposure, C7 client-side, C8.4 mail DNS, C8.5 TLS; nuclei in a Docker sandbox behind the scoping proxy | Done |
 | B9 | Basic reporter: `report.md` + `report.json` with findings, coverage of every check, skipped actions; hash-chained audit log; `seccheck report` | Done |
 | B10 | C2 authentication: gated login, session-cookie flags, token-in-body, user enumeration, login throttling, JWT structure | Partly (C2.1, C2.3, C2.6, C2.10) |
-| B11+ | Logged-in crawl, access-control and money checks | Planned |
+| B11 | C3 access control between the run's own test accounts: IDOR, other accounts' records in listings, admin APIs reachable by a user, data served without login (GET only) | Partly (C3.1, C3.2, C3.4) |
+| B12+ | Money checks, logged-in crawl, the rest of C2/C3 | Planned |
 
 ## How it stays safe
 
