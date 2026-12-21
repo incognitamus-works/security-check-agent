@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from seccheck.models.scope import Scope
     from seccheck.recon.sitemap import SiteMap
     from seccheck.safety import HarmGate, SafetyContext
+    from seccheck.safety.spend import SpendLedger
 
 # Done by the orchestrator itself (it combines other checks' findings), never by a module.
 ORCHESTRATOR_CHECKS = frozenset({"C8.3"})
@@ -87,6 +88,7 @@ class RunContext:
     http: httpx.AsyncClient
     gate: HarmGate
     evidence: EvidenceStore
+    purchases: SpendLedger | None = None  # the only way to pay (R7); refunds everything at the end of the run
     scratch: dict[str, object] = field(default_factory=dict)  # modules may share state (e.g. a logged-in session)
     notes: dict[str, list[str]] = field(default_factory=dict)  # check id -> notes for its outcome
 

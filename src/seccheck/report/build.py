@@ -26,7 +26,7 @@ from seccheck import __version__
 from seccheck.evidence.redact import Redactor
 from seccheck.models.checks import CATALOG, CATEGORIES
 from seccheck.models.findings import Finding, OutcomeStatus, Severity, VerificationStatus
-from seccheck.models.run import ReconSummary, RunResult
+from seccheck.models.run import PurchaseRow, ReconSummary, RunResult
 from seccheck.safety.audit import AuditHead, verify_audit_chain
 
 SCHEMA_VERSION = "1"
@@ -144,6 +144,7 @@ class Report(BaseModel):
     findings: list[ReportFinding]  # confirmed and unverified, most severe first
     not_reproduced: list[ReportFinding]  # likely false positives, kept for transparency
     skipped_actions: list[ReportSkip]
+    purchases: list[PurchaseRow] = Field(default_factory=list)  # R7.5 reconciliation, one row per order
     coverage: list[CoverageCategory]
     recon: ReconSummary
     notes: list[str]
@@ -276,6 +277,9 @@ def _verdict(findings: list[ReportFinding], not_reproduced: int, result: RunResu
                  f" separately as {'a likely false positive' if one else 'likely false positives'}.")  # fmt: skip
     if result.stopped:
         text += f" The run stopped early ({result.stopped}), so some checks did not run."
+    owner = [p for p in result.purchases if p.needs_owner]
+    if owner:
+        text += f" {_plural(len(owner), 'order')} could not be refunded in full: see Purchases and refunds."
     return text
 
 
@@ -334,5 +338,8 @@ def build_report(run_dir: str | Path, *, redactor: Redactor | None = None) -> Re
             highest=findings[0].severity if findings else None,
         ),
         findings=findings, not_reproduced=not_reproduced, skipped_actions=skips, coverage=coverage, recon=recon,
+        purchases=[p.model_copy(update={"what": red.text(p.what), "site_ref": red.text(p.site_ref) if p.site_ref else None,
+                                        "problems": [red.text(x) for x in p.problems], "note": red.text(p.note)})
+                   for p in result.purchases],
         notes=[red.text(n) for n in result.notes], audit=_audit_summary(run_dir, result),
     )  # fmt: skip

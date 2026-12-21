@@ -186,6 +186,28 @@ def render_markdown(r: Report) -> str:
             out.append(f"  - Why skipped: {_t(s.why_skipped)} (audit event {s.audit_event_id})")
         out.append("")
 
+    # -- purchases (R7.5)
+    if r.purchases:
+        out.append("## Purchases and refunds")
+        out.append("")
+        owner = [p for p in r.purchases if p.needs_owner]
+        out.append("Every order the run placed or tried to place, and what happened to it at the end of the run. "
+                   + (f"**{len(owner)} order(s) need you to check or refund them by hand.**" if owner
+                      else "Every placed order was refunded."))  # fmt: skip
+        out.append("")
+        out.append("| Order | Check | Site ref | Reserved | Charged | Refunded | Status | Needs you |")
+        out.append("|---|---|---|---|---|---|---|---|")
+        for p in r.purchases:
+            out.append(f"| {_t(p.id)} | {_t(p.check_id)} | {_code(p.site_ref) if p.site_ref else '-'} | "
+                       f"{_t(p.reserved)} {_t(p.currency)} | {_t(p.charged) if p.charged else '-'} | {_t(p.refunded)} | "
+                       f"{_t(p.status)} | {'**yes**' if p.needs_owner else 'no'} |")  # fmt: skip
+        problems = [(p.id, x) for p in r.purchases for x in p.problems]
+        if problems:
+            out.append("")
+            for oid, x in problems:
+                out.append(f"- {_t(oid)}: {_t(x)}")
+        out.append("")
+
     # -- coverage
     out.append("## Check coverage")
     out.append("")
