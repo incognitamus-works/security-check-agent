@@ -243,7 +243,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B10 | **C2** authentication (test accounts from environment variables) | Finds Juice Shop's login weaknesses | Done for C2.1, C2.3, C2.6, C2.10 + the gated-login foundation; C2.4/5/7/8/9/11-14 and logged-in crawl carried forward |
 | B11 | **C3** access control | Finds Juice Shop's cross-user data access | Done for C3.1, C3.2, C3.4 (basket IDOR and two user listings found on Juice Shop); C3.3/C3.5/C3.6 and the logged-in browser crawl carried forward |
 | B12 | **C4** money logic on staging with payment test mode | Finds Juice Shop's basket and coupon bugs | Done for C4.0, C4.2, C4.3 (negative/zero/fractional quantities and a coupon endpoint that acts on another account's basket found on Juice Shop); the rest of C4 and the race-burst allowance carried forward |
-| B13 | **R7** production purchases: spend ledger, caps, refunds, reconciliation table | Dry run against a fake shop stays within caps and refunds every order | |
+| B13 | **R7** production purchases: spend ledger, caps, refunds, reconciliation table | Dry run against a fake shop stays within caps and refunds every order | Done (`SpendLedger`; tested against a fake shop). No shipped check places orders yet |
 | B14 | **C5, C6** (capped), rest of **C8** | Results on DVWA match its known issues | |
 | B15 | **C10** chatbot module + **§7** config questionnaire | Tested against a small chatbot built for the lab | |
 | B16 | **Reporter v2:** HTML, severity scoring, `seccheck retest` | A re-test after a fix shows the finding as fixed | |
@@ -312,6 +312,21 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - C2.6 reads cookie flags from the login response and flags a body-returned token; logout-really-invalidates and session-fixation/timeout are not tested yet (logout often sits in `excluded_paths`).
 - C2.10 decodes the JWT locally (no forged token is sent): it reports `alg: none`, a missing `exp`, or a very long lifetime. Weak-secret cracking and forged-token acceptance (`alg:none`/key confusion actually accepted) are active checks, carried forward.
 - Logged-in crawling (promised to B10) is not done; it is the main input to C3 IDOR, so it moves to B11. Modules that need an authenticated session use `auth_session.login()` directly for now.
+
+**Carried forward from B13:**
+- No shipped check places orders yet. The ledger is ready for C4.1/C4.5/C4.7/C4.11 (and C4.2 at checkout), but each needs the site's checkout, payment and refund calls, which differ per shop. Until then `production_purchases` has nothing to spend on.
+- The refund callback is module code, so "refunded" means the site's refund call answered with that amount. The ledger doesn't check the payment provider or the account balance afterwards. A reconciliation against the provider (or the store-credit balance before and after) would catch a refund the site reports but doesn't perform.
+- An order whose payment request failed mid-way is "unknown" and counts against the caps, but it isn't refunded (there is no site reference). It is flagged for the owner.
+- The ledger lives in memory for the run and in the audit log (`purchase` events, hash-chained). If the process dies hard (power loss, kill -9), the end-of-run refund doesn't happen. The audit log still lists what was placed, but no command reads it back yet to refund later (a `seccheck refund <run dir>` would).
+- The card-number guard checks the order payload for 13–19 digit Luhn-valid numbers. It can't see a card number the site's own page fills in, which R7.1 rules out anyway: the owner prepares the payment source.
+- R7.4's "the owner tells their staff" and test address are the owner's job; the ledger only adds the note and run id to every order.
+
+**Decided in B13:** `safety/spend.py`'s `SpendLedger` is the only way a check may pay (`rc.purchases.place`).
+- **Refused outright**, with nothing sent and the check carrying on: production without an active `production_purchases` approval, a check not in `allowed_checks`, the wrong currency, an amount above `max_per_order` or not above zero, and a payload holding a card number. These raise `PurchaseRefusedError`.
+- **Caps:** reaching `max_orders` or `max_total_spend` raises `SpendCapError`, which trips the kill switch and stops the run. On staging without caps, at most 25 orders.
+- **Placing an order:** the amount is reserved before sending, so a lost answer still counts. The payment request then needs a gate permit (`Effect.PAY`; the gate checks environment, approval, allowed checks and window). An order charged above the reserved amount stops the run.
+- **Refunds:** the orchestrator calls `refund_all()` in a `finally`, after all checks and verifications, so refunds also run after a stop, a cap or an error. Refund callbacks get a permit from `authorize_refund` and send with `tag(..., cleanup=True)`, so they pass the kill switch and the budget.
+- **Recording:** each step is a `purchase` audit event. `results.json` has `purchases` (one row per order: reserved, charged, refunded, status, needs_owner, problems). The report has a "Purchases and refunds" table, and its verdict names any order that couldn't be refunded in full. Every order carries `order_note` plus the run id.
 
 **Carried forward from B12:**
 - Built: C4.0 (passive), C4.2 (quantity), C4.3 (coupon ownership). Not built: C4.1 price tampering, C4.4 races, C4.5 checkout skipping, C4.6–C4.15. The capped burst allowance for C4.4 (from B1) is still not added.

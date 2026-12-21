@@ -45,17 +45,18 @@ from seccheck.checks.base import (
 from seccheck.evidence import EvidenceStore, Redactor
 from seccheck.models.checks import CATALOG
 from seccheck.models.findings import CheckOutcome, Finding, OutcomeStatus, VerificationStatus
-from seccheck.models.run import AuditHeadRef, ReconSummary, RunResult, SkippedAction
+from seccheck.models.run import AuditHeadRef, PurchaseRow, ReconSummary, RunResult, SkippedAction
 from seccheck.orchestrator.advisor import Advisor, PriorityAdvisor, accept_order, default_order, plan_view
 from seccheck.orchestrator.chains import RULES, ChainRule, find_chains
 from seccheck.recon import run_recon
 from seccheck.recon.sitemap import SiteMap
 from seccheck.safety import HarmGate, SafetyContext, make_http_client
 from seccheck.safety.errors import BudgetExceededError, RunStoppedError
+from seccheck.safety.spend import SpendCapError, SpendLedger
 from seccheck.safety.gate import Approver
 
 TOOL = "orchestrator"
-_STOP_ERRORS = (RunStoppedError, BudgetExceededError)
+_STOP_ERRORS = (RunStoppedError, BudgetExceededError, SpendCapError)
 
 
 class SiteMapMismatchError(ValueError):
@@ -89,6 +90,7 @@ class Orchestrator:
         self._outcomes: dict[str, CheckOutcome] = {}
         self._notes: list[str] = []
         self._stopped: str | None = None
+        self.ledger: SpendLedger | None = None  # made per run in run()
 
     # -- public -------------------------------------------------------------------------
 
@@ -103,12 +105,17 @@ class Orchestrator:
         order = await self._order(plan, sm)
 
         evidence = EvidenceStore.for_run(ctx, self.env)
+        self.ledger = SpendLedger(ctx, self.gate)
         try:
             async with make_http_client(ctx, inner=self._transport, tool="checks") as client:
-                rc = RunContext(ctx, self.env, sm, client, self.gate, evidence)
-                for cid in order:
-                    await self._run_check(cid, rc)
-                await self._verify_all(rc)
+                rc = RunContext(ctx, self.env, sm, client, self.gate, evidence, purchases=self.ledger)
+                try:
+                    for cid in order:
+                        await self._run_check(cid, rc)
+                    await self._verify_all(rc)
+                finally:
+                    # R7.5/R7.6: refund every placed order, also after a stop, a cap or an error.
+                    await self.ledger.refund_all()
         finally:
             evidence.close()
         if "C8.3" in plan.to_run:
@@ -321,6 +328,7 @@ class Orchestrator:
             order=ran + (["C8.3"] if "C8.3" in plan.to_run else []),
             outcomes=[self._outcomes[c] for c in CATALOG],
             findings=self._findings, skipped_actions=skips, notes=self._notes, requests_sent=ctx.budget.used,
+            purchases=[PurchaseRow(**r) for r in self.ledger.rows()] if self.ledger else [],
             audit_head=AuditHeadRef(event_id=head.event_id, hash=head.hash) if head else None,
         )  # fmt: skip
 

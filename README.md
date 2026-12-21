@@ -21,7 +21,8 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B10 | C2 authentication: gated login, session-cookie flags, token-in-body, user enumeration, login throttling, JWT structure | Partly (C2.1, C2.3, C2.6, C2.10) |
 | B11 | C3 access control between the run's own test accounts: IDOR, other accounts' records in listings, admin APIs reachable by a user, data served without login (GET only) | Partly (C3.1, C3.2, C3.4) |
 | B12 | C4 money logic on staging, own test baskets only: passive money-flow review, quantity validation, coupon ownership (nothing checked out or paid; added items removed) | Partly (C4.0, C4.2, C4.3) |
-| B13+ | Production purchases (R7), the rest of C4, logged-in crawl, the rest of C2/C3 | Planned |
+| B13 | R7 spend ledger: one place to pay, hard caps (per order, total, count), refunds every order at the end (also after a stop), reconciliation table in results and report | Done (no check places orders yet) |
+| B14+ | C5/C6, the rest of C4 and C8, logged-in crawl, the rest of C2/C3 | Planned |
 
 ## How it stays safe
 

@@ -47,6 +47,23 @@ class AuditHeadRef(BaseModel):
     hash: str
 
 
+class PurchaseRow(BaseModel):
+    """One order the run tried to place (R7.5 reconciliation). Amounts are decimal strings."""
+
+    id: str
+    check_id: str
+    what: str
+    site_ref: str | None = None
+    currency: str
+    reserved: str
+    charged: str | None = None
+    refunded: str = "0"
+    status: str
+    needs_owner: bool = False
+    problems: list[str] = Field(default_factory=list)
+    note: str = ""
+
+
 class RunResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -62,6 +79,7 @@ class RunResult(BaseModel):
     outcomes: list[CheckOutcome]  # exactly one per catalog check, in catalog order
     findings: list[Finding] = Field(default_factory=list)
     skipped_actions: list[SkippedAction] = Field(default_factory=list)
+    purchases: list[PurchaseRow] = Field(default_factory=list)  # every order placed or tried (R7.5)
     notes: list[str] = Field(default_factory=list)
     requests_sent: int = 0
     audit_head: AuditHeadRef | None = None
