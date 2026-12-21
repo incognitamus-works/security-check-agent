@@ -45,7 +45,7 @@ from seccheck.checks.base import (
 from seccheck.evidence import EvidenceStore, Redactor
 from seccheck.models.checks import CATALOG
 from seccheck.models.findings import CheckOutcome, Finding, OutcomeStatus, VerificationStatus
-from seccheck.models.run import ReconSummary, RunResult, SkippedAction
+from seccheck.models.run import AuditHeadRef, ReconSummary, RunResult, SkippedAction
 from seccheck.orchestrator.advisor import Advisor, PriorityAdvisor, accept_order, default_order, plan_view
 from seccheck.orchestrator.chains import RULES, ChainRule, find_chains
 from seccheck.recon import run_recon
@@ -308,6 +308,7 @@ class Orchestrator:
             for s in self.gate.skips
         ]  # fmt: skip
         ran = [c for c in order if self._outcomes[c].status in (OutcomeStatus.RAN, OutcomeStatus.SKIPPED)]
+        head = ctx.audit.head(ctx.run_id)
         return RunResult(
             run_id=ctx.run_id, target=sm.target, environment=ctx.scope.environment.value,
             authorization=f"{ctx.scope.authorization.owner}: {ctx.scope.authorization.reference}",
@@ -320,6 +321,7 @@ class Orchestrator:
             order=ran + (["C8.3"] if "C8.3" in plan.to_run else []),
             outcomes=[self._outcomes[c] for c in CATALOG],
             findings=self._findings, skipped_actions=skips, notes=self._notes, requests_sent=ctx.budget.used,
+            audit_head=AuditHeadRef(event_id=head.event_id, hash=head.hash) if head else None,
         )  # fmt: skip
 
 

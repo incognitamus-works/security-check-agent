@@ -4,7 +4,7 @@ An agent that audits a website **you own or are authorized in writing to test**,
 
 > **Authorized, defensive use only.** This tool exists to help site owners find and fix weaknesses. It refuses to run without a scope file naming the owner's written authorization, and scope limits are enforced in code, not by prompt. Testing systems you are not authorized to test is illegal in most countries. Don't.
 
-**Status:** early development. The safety core, do-no-harm gate, evidence store, read-only recon, the orchestrator loop and the first passive check modules (exposed files, headers, CORS, redirects, third-party scripts, error pages, mail DNS, TLS, nuclei) are built. Checks that need logging in or changing data come next. See [PLAN.md](PLAN.md) for the full design and build steps.
+**Status:** early development. The safety core, do-no-harm gate, evidence store, read-only recon, the orchestrator loop, the first passive check modules (exposed files, headers, CORS, redirects, third-party scripts, error pages, mail DNS, TLS, nuclei) and a Markdown/JSON reporter are built. Checks that need logging in or changing data come next. See [PLAN.md](PLAN.md) for the full design and build steps.
 
 | Step | What | State |
 |------|------|-------|
@@ -17,7 +17,8 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B6 | Recon: read-only crawl (HTTP or headless browser), JS endpoint and route extraction, forms, flows, tech stack → `sitemap.json`; `seccheck recon` | Done |
 | B7 | Orchestrator loop: plan from the site map, run modules, verify each finding, chain findings (C8.3), site content kept as data (R11) → `results.json`; `seccheck run` | Done |
 | B8 | First check modules, passive and production-safe: C1 exposure, C7 client-side, C8.4 mail DNS, C8.5 TLS; nuclei in a Docker sandbox behind the scoping proxy | Done |
-| B9+ | Reports, login, access-control and money checks | Planned |
+| B9 | Basic reporter: `report.md` + `report.json` with findings, coverage of every check, skipped actions; hash-chained audit log; `seccheck report` | Done |
+| B10+ | Login, access-control and money checks | Planned |
 
 ## How it stays safe
 
@@ -29,7 +30,7 @@ The full rules are in [PLAN.md §0–1](PLAN.md). In short:
 - **Staging vs production (R2).** Production gets passive and low-impact checks only. Real purchases on production need a separate, capped owner approval (R7) and are refunded at the end.
 - **Do no harm (P2/R8).** Anything that could damage the site, its data or real users is not sent on the agent's own judgment: it asks the operator, or skips and reports why. Unsafe actions are never sent. The network layer refuses any state-changing request the gate hasn't issued a permit for.
 - **Only what applies (P1/R9).** After recon, each check runs only if the site has what it needs; the rest are listed as not applicable, disabled or blocked by tier, each with a reason.
-- **Full audit log (R6).** Append-only record of every request sent or refused.
+- **Full audit log (R6).** Append-only, hash-chained record of every request sent or refused. The report checks the chain and prints its head hash so the owner can keep a copy elsewhere.
 - **Redaction at capture (R12).** Evidence is scrubbed of cookies, auth headers, tokens, passwords and PII before it is written, not just when the report is made.
 - **Credentials stay out of files.** Test-account credentials come from environment variables, never from `scope.yaml` or reports.
 
@@ -75,6 +76,12 @@ Full run: recon, plan, run the installed check modules, verify and chain finding
 .venv\Scripts\seccheck run lab\scope.juiceshop.yaml --env-file lab\.env.lab
 ```
 
+At the end it writes `report.md` and `report.json` next to `results.json` (`--no-report` to skip). To make the report again for an earlier run, without sending anything:
+
+```powershell
+.venv\Scripts\seccheck report runs\<id> --scope lab\scope.juiceshop.yaml --env-file lab\.env.lab
+```
+
 For C1.2, nuclei runs in Docker on a network whose only way out is the scoping proxy. Set it up once (pulls a pinned 1.3 GB image and the templates); without it, C1.2 checks version headers only, and `--no-nuclei` skips it:
 
 ```powershell
@@ -99,6 +106,7 @@ src/seccheck/
   orchestrator/  run loop, verification, chaining rules (C8.3), advisor and
             untrusted-content fencing (R11)
   evidence/ evidence store with redaction at capture
+  report/   Markdown and JSON reports from a run folder
   recon/    crawler, HTML/JS parsing, feature and flow detection, site map
   lab/      callback server, test inbox client, lab account setup
   tools/    scoped headless browser, external scanner settings, nuclei Docker sandbox

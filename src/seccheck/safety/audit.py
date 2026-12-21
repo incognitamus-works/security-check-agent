@@ -6,6 +6,14 @@ so a crash mid-request still leaves a record that the request was sent.
 
 Only metadata is stored here (method, redacted URL, status, sizes, timing).
 Headers and bodies belong to the evidence store (B5), which redacts at capture.
+
+Hash chain (B9): each event row carries ``hash = sha256(previous hash + the
+row's fields)``; the first event of a run chains from a hash of its ``runs``
+row. ``verify_audit_chain`` recomputes it, so an edited, deleted or inserted
+row shows up even if someone with file access dropped the triggers. Cutting
+rows off the *end*, or rewriting the whole chain, can only be caught against a
+head hash kept elsewhere: results.json records one (``AuditHead``) and the
+report prints it for the owner to keep.
 """
 
 from __future__ import annotations
@@ -14,6 +22,8 @@ import hashlib
 import json
 import sqlite3
 import threading
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -48,7 +58,8 @@ CREATE TABLE IF NOT EXISTS events (
     status      INTEGER,
     duration_ms REAL,
     bytes       INTEGER,
-    detail      TEXT
+    detail      TEXT,
+    hash        TEXT
 );
 CREATE INDEX IF NOT EXISTS events_run ON events(run_id, id);
 CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events
@@ -85,6 +96,81 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds")
 
 
+_EVENT_FIELDS = ("run_id", "ts", "kind", "tool", "check_id", "method", "target", "ref_id", "status",
+                 "duration_ms", "bytes", "detail")  # fmt: skip
+_RUN_FIELDS = ("run_id", "started_at", "target", "environment", "authorization_ref", "scope_sha256")
+
+
+def _chain_hash(prev: str, values: Sequence[Any]) -> str:
+    blob = json.dumps([prev, *values], separators=(",", ":"), ensure_ascii=False, default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _genesis(run_row: Sequence[Any]) -> str:
+    return _chain_hash("seccheck-audit-v1", run_row)
+
+
+@dataclass(frozen=True)
+class AuditHead:
+    """The last event of a run's chain at some moment: kept outside the audit file to catch truncation."""
+
+    event_id: int
+    hash: str
+
+
+@dataclass
+class ChainCheck:
+    run_id: str
+    events: int
+    head: AuditHead | None
+    problems: list[str] = field(default_factory=list)
+    unchained: bool = False  # an audit log written before B9: no hashes to check
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems and not self.unchained
+
+
+def verify_audit_chain(path: str | Path, run_id: str, expected_head: AuditHead | None = None) -> ChainCheck:
+    """Recompute a run's hash chain from a saved audit log (opened read-only)."""
+    db = sqlite3.connect(f"file:{Path(path)}?mode=ro", uri=True)
+    try:
+        cols = {r[1] for r in db.execute("PRAGMA table_info(events)")}
+        run_row = db.execute(f"SELECT {', '.join(_RUN_FIELDS)} FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        if run_row is None:
+            return ChainCheck(run_id, 0, None, [f"run {run_id} is not in the audit log"])
+        if "hash" not in cols:
+            n = db.execute("SELECT COUNT(*) FROM events WHERE run_id = ?", (run_id,)).fetchone()[0]
+            return ChainCheck(run_id, n, None, unchained=True)
+        rows = db.execute(
+            f"SELECT id, {', '.join(_EVENT_FIELDS)}, hash FROM events WHERE run_id = ? ORDER BY id", (run_id,)
+        ).fetchall()
+    finally:
+        db.close()
+
+    check = ChainCheck(run_id, len(rows), None)
+    prev = _genesis(run_row)
+    seen: dict[int, str] = {}
+    for row in rows:
+        eid, values, stored = row[0], row[1:-1], row[-1]
+        want = _chain_hash(prev, values)
+        if stored != want:
+            check.problems.append(f"event {eid} ({values[2]}): hash does not match; this row or one before it was changed, removed or inserted")
+            if len(check.problems) >= 20:
+                check.problems.append("... further mismatches not listed")
+                break
+        prev = stored or want  # carry on from what is stored, so one bad row doesn't flag every later row
+        seen[eid] = stored
+    if rows:
+        check.head = AuditHead(rows[-1][0], rows[-1][-1])
+    if expected_head is not None:
+        if seen.get(expected_head.event_id) is None:
+            check.problems.append(f"event {expected_head.event_id} recorded in results.json is missing: the log was cut short")
+        elif seen[expected_head.event_id] != expected_head.hash:
+            check.problems.append(f"event {expected_head.event_id} does not have the hash recorded in results.json")
+    return check
+
+
 class AuditLog:
     def __init__(self, path: str | Path):
         self.path = Path(path)
@@ -94,6 +180,8 @@ class AuditLog:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA foreign_keys=ON")
         self._db.executescript(_SCHEMA)
+        self._chained = "hash" in {r[1] for r in self._db.execute("PRAGMA table_info(events)")}
+        self._heads: dict[str, AuditHead] = {}
         self._lock = threading.Lock()
 
     def close(self) -> None:
@@ -102,10 +190,8 @@ class AuditLog:
     def start_run(self, run_id: str, scope: Scope) -> None:
         digest = hashlib.sha256(scope.model_dump_json().encode()).hexdigest()
         with self._lock:
-            self._db.execute(
-                "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?)",
-                (run_id, _now(), scope.target, scope.environment.value, scope.authorization.reference, digest),
-            )
+            row = (run_id, _now(), scope.target, scope.environment.value, scope.authorization.reference, digest)
+            self._db.execute(f"INSERT INTO runs ({', '.join(_RUN_FIELDS)}) VALUES (?, ?, ?, ?, ?, ?)", row)
         self.event(run_id, "run_start", detail={"scope_sha256": digest})
 
     def event(
@@ -125,13 +211,49 @@ class AuditLog:
     ) -> int:
         if isinstance(detail, dict):
             detail = json.dumps(detail, default=str)
+        values = (run_id, _now(), kind, tool, check_id, method, target, ref_id, status, duration_ms, nbytes, detail)
         with self._lock:
+            if not self._chained:  # a log made before B9, reopened: keep writing it the old way
+                cur = self._db.execute(
+                    f"INSERT INTO events ({', '.join(_EVENT_FIELDS)}) VALUES ({', '.join('?' * len(values))})", values
+                )
+                return int(cur.lastrowid)
+            h = _chain_hash(self._prev_hash(run_id), values)
             cur = self._db.execute(
-                "INSERT INTO events (run_id, ts, kind, tool, check_id, method, target, ref_id, status,"
-                " duration_ms, bytes, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (run_id, _now(), kind, tool, check_id, method, target, ref_id, status, duration_ms, nbytes, detail),
+                f"INSERT INTO events ({', '.join(_EVENT_FIELDS)}, hash) VALUES ({', '.join('?' * (len(values) + 1))})",
+                (*values, h),
             )
-            return int(cur.lastrowid)
+            eid = int(cur.lastrowid)
+            self._heads[run_id] = AuditHead(eid, h)
+            return eid
+
+    def _prev_hash(self, run_id: str) -> str:
+        """Caller holds the lock."""
+        if run_id in self._heads:
+            return self._heads[run_id].hash
+        last = self._db.execute(
+            "SELECT hash FROM events WHERE run_id = ? ORDER BY id DESC LIMIT 1", (run_id,)
+        ).fetchone()
+        if last is not None:
+            return last[0]
+        run_row = self._db.execute(f"SELECT {', '.join(_RUN_FIELDS)} FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        if run_row is None:
+            raise ValueError(f"run {run_id} was not started in this audit log")
+        return _genesis(run_row)
+
+    def head(self, run_id: str) -> AuditHead | None:
+        """The run's newest event and its chain hash, or None for an unchained (pre-B9) log."""
+        if not self._chained:
+            return None
+        with self._lock:
+            if run_id not in self._heads:
+                row = self._db.execute(
+                    "SELECT id, hash FROM events WHERE run_id = ? ORDER BY id DESC LIMIT 1", (run_id,)
+                ).fetchone()
+                if row is None:
+                    return None
+                self._heads[run_id] = AuditHead(row[0], row[1])
+            return self._heads[run_id]
 
     def events(self, run_id: str, kind: str | None = None) -> list[dict[str, Any]]:
         sql = "SELECT * FROM events WHERE run_id = ?"
