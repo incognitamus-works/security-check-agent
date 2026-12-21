@@ -4,7 +4,7 @@ An agent that audits a website **you own or are authorized in writing to test**,
 
 > **Authorized, defensive use only.** This tool exists to help site owners find and fix weaknesses. It refuses to run without a scope file naming the owner's written authorization, and scope limits are enforced in code, not by prompt. Testing systems you are not authorized to test is illegal in most countries. Don't.
 
-**Status:** early development. The safety core, do-no-harm gate, evidence store, read-only recon, the orchestrator loop, the first passive check modules (exposed files, headers, CORS, redirects, third-party scripts, error pages, mail DNS, TLS, nuclei) and a Markdown/JSON reporter are built. Checks that need logging in or changing data come next. See [PLAN.md](PLAN.md) for the full design and build steps.
+**Status:** early development. The safety core, do-no-harm gate, evidence store, read-only recon, the orchestrator loop, the first passive check modules (exposed files, headers, CORS, redirects, third-party scripts, error pages, mail DNS, TLS, nuclei), a Markdown/JSON reporter, and the first authenticated checks (login via the do-no-harm gate, session cookies, user enumeration, login throttling, JWT structure) are built. Checks that need logging in or changing data come next. See [PLAN.md](PLAN.md) for the full design and build steps.
 
 | Step | What | State |
 |------|------|-------|
@@ -18,7 +18,8 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B7 | Orchestrator loop: plan from the site map, run modules, verify each finding, chain findings (C8.3), site content kept as data (R11) → `results.json`; `seccheck run` | Done |
 | B8 | First check modules, passive and production-safe: C1 exposure, C7 client-side, C8.4 mail DNS, C8.5 TLS; nuclei in a Docker sandbox behind the scoping proxy | Done |
 | B9 | Basic reporter: `report.md` + `report.json` with findings, coverage of every check, skipped actions; hash-chained audit log; `seccheck report` | Done |
-| B10+ | Login, access-control and money checks | Planned |
+| B10 | C2 authentication: gated login, session-cookie flags, token-in-body, user enumeration, login throttling, JWT structure | Partly (C2.1, C2.3, C2.6, C2.10) |
+| B11+ | Logged-in crawl, access-control and money checks | Planned |
 
 ## How it stays safe
 
@@ -102,7 +103,8 @@ src/seccheck/
   safety/   scope guard, DNS pinning, rate limit, budget, kill switch, audit log,
             scoped HTTP/TCP, scoping proxy, do-no-harm gate and permits
   checks/   check-module interface and registry, applicability planner, and the
-            modules: exposure (C1), nuclei (C1.2), client_side (C7), mail_tls (C8.4/C8.5)
+            modules: exposure (C1), nuclei (C1.2), client_side (C7), mail_tls (C8.4/C8.5),
+            auth (C2) with the gated-login foundation (auth_session)
   orchestrator/  run loop, verification, chaining rules (C8.3), advisor and
             untrusted-content fencing (R11)
   evidence/ evidence store with redaction at capture

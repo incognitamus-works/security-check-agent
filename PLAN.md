@@ -240,7 +240,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B7 | **Orchestrator loop (A1):** plan from site map, run modules, chain findings, verify by re-running each finding; R11 handling | Runs end to end on Juice Shop with no modules and gives a "not applicable" list | Done (loop in code; LLM advisor waits on the model decision) |
 | B8 | **First modules:** C1, C7, C8.4, C8.5 (passive, production-safe) + nuclei wrapper | Finds Juice Shop's exposed files and missing headers | Done (C1.1–C1.5, C1.8, C7.1, C7.3–C7.6, C8.4, C8.5; nuclei in a Docker sandbox) |
 | B9 | **Basic reporter (A6):** Markdown + JSON | A report comes out from B7–B8 | Done (`seccheck report`, written at the end of `seccheck run`; audit log hash chain) |
-| B10 | **C2** authentication (test accounts from environment variables) | Finds Juice Shop's login weaknesses | |
+| B10 | **C2** authentication (test accounts from environment variables) | Finds Juice Shop's login weaknesses | Done for C2.1, C2.3, C2.6, C2.10 + the gated-login foundation; C2.4/5/7/8/9/11-14 and logged-in crawl carried forward |
 | B11 | **C3** access control | Finds Juice Shop's cross-user data access | |
 | B12 | **C4** money logic on staging with payment test mode | Finds Juice Shop's basket and coupon bugs | |
 | B13 | **R7** production purchases: spend ledger, caps, refunds, reconciliation table | Dry run against a fake shop stays within caps and refunds every order | |
@@ -303,6 +303,15 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - nuclei v3.11.1 sometimes stays idle after its last request instead of exiting; the runner watches its progress stats and stops it once it reports 100% and goes quiet. Results are streamed, so none are lost.
 - The nuclei image is 1.3 GB; the sandbox needs Docker Desktop (or `host-gateway` support) and the proxy reachable from containers via `host.docker.internal`. On a Linux engine the proxy would have to listen on the bridge address; untested.
 - ZAP is still not wired (from B2). Nothing in B8 needed it; add it when a module does (passive scan for C5).
+
+**Carried forward from B10:**
+- B10 covers the production-safer part of C2: C2.1 (login throttling), C2.3 (user enumeration), C2.6 (session-cookie flags and token-in-body), C2.10 (JWT structure). The rest of C2 is not built yet: C2.4 password reset, C2.5 OTP, C2.7 password policy, C2.8 OAuth/SSO, C2.9 registration abuse, C2.11/C2.12 change/revoke without re-auth, C2.13 default accounts, C2.14 storage inference. Their outcomes read "no check module installed for it yet".
+- Login goes through the do-no-harm gate as a write; with the run's own test account it classifies as safe (own test data, reversible), so no prompt. The scoped client's cookie jar carries the session on later requests; `login()` caches one session per account per run (`auth_session.py`).
+- C2.1 floods a *throwaway* identifier, not the real test account, so it never locks the account out. That means it measures endpoint/per-IP throttling, not per-account lockout; per-account lockout needs a separate, carefully ordered probe and is carried forward. C2.1 findings are left unverified (re-running would send another burst).
+- C2.3 compares HTTP status for an existing vs an unknown account on login only; response-body wording and timing-based enumeration, and the registration/reset endpoints, are not compared yet.
+- C2.6 reads cookie flags from the login response and flags a body-returned token; logout-really-invalidates and session-fixation/timeout are not tested yet (logout often sits in `excluded_paths`).
+- C2.10 decodes the JWT locally (no forged token is sent): it reports `alg: none`, a missing `exp`, or a very long lifetime. Weak-secret cracking and forged-token acceptance (`alg:none`/key confusion actually accepted) are active checks, carried forward.
+- Logged-in crawling (promised to B10) is not done; it is the main input to C3 IDOR, so it moves to B11. Modules that need an authenticated session use `auth_session.login()` directly for now.
 
 **Carried forward from B9:**
 - The hash chain has no secret key, so whoever can write the files can recompute it. The report tells the owner to keep the head hash elsewhere; sending it somewhere automatically (owner's email, a signed timestamp) is not built.
