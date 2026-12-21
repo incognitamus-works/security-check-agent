@@ -1,4 +1,4 @@
-"""seccheck command line: `validate`, `checks`, `lab` (the local test lab, B4), `evidence` (B5), `recon` (B6), `run` (B7) and `tools` (B8)."""
+"""seccheck command line: `validate`, `checks`, `lab` (the local test lab, B4), `evidence` (B5), `recon` (B6), `run` (B7), `tools` (B8) and `report` (B9)."""
 
 from __future__ import annotations
 
@@ -213,9 +213,10 @@ def run_cmd(
     max_pages: int = typer.Option(60, help="Recon stops after this many pages"),
     prompt: bool = typer.Option(True, "--prompt/--no-prompt", help="Ask in the terminal about doubtful actions (on_doubtful: ask)"),
     nuclei: bool = typer.Option(True, "--nuclei/--no-nuclei", help="Run nuclei (Docker) for C1.2"),
+    report: bool = typer.Option(True, "--report/--no-report", help="Write report.md and report.json at the end"),
     runs_dir: Path = typer.Option(Path("runs"), help="Where run folders are created"),
 ) -> None:
-    """Full run: recon, plan, run the installed check modules, verify, chain; writes runs/<id>/results.json."""
+    """Full run: recon, plan, run the installed check modules, verify, chain; writes runs/<id>/results.json and the report."""
     from seccheck.checks.base import ModuleRegistry, installed_modules
     from seccheck.models.findings import OutcomeStatus
     from seccheck.orchestrator import SiteMapMismatchError, run_orchestrator
@@ -279,6 +280,70 @@ def run_cmd(
     if result.stopped:
         typer.secho(f"run stopped early: {result.stopped}", fg=typer.colors.YELLOW)
     typer.secho(f"results: {ctx.run_dir / 'results.json'}", fg=typer.colors.GREEN)
+    if report:
+        _write_report(ctx.run_dir, None, ("md", "json"), _redactor(scope, env))
+
+
+def _redactor(scope: Scope | None, env: dict[str, str]):
+    from seccheck.evidence.redact import Redactor
+
+    return Redactor.for_scope(scope, env) if scope is not None else Redactor()
+
+
+def _write_report(run_dir: Path, out_dir: Path | None, formats: tuple[str, ...], redactor) -> bool:
+    """Write the report; False if the audit log failed its integrity check (the report says so too)."""
+    from seccheck.report import ReportError, write_report
+
+    try:
+        rep, paths = write_report(run_dir, out_dir=out_dir, formats=formats, redactor=redactor)
+    except ReportError as e:
+        typer.secho(str(e), fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from None
+    for p in paths:
+        typer.secho(f"report: {p}", fg=typer.colors.GREEN)
+    a = rep.audit
+    if a.unchained:
+        typer.secho("  audit log predates hash chaining; its integrity can't be checked", fg=typer.colors.YELLOW)
+    elif not a.chain_ok:
+        typer.secho("  audit log FAILED its integrity check:", fg=typer.colors.RED, err=True)
+        for prob in a.problems:
+            typer.echo(f"    {prob}", err=True)
+        return False
+    elif a.head_hash:
+        typer.echo(f"  audit log intact, {a.events} events; head {a.head_hash} (keep a copy elsewhere)")
+    return True
+
+
+@app.command("report")
+def report_cmd(
+    run_dir: Path = typer.Argument(..., help="A run folder with results.json, e.g. runs/20261217-101500-ab12cd"),
+    fmt: str = typer.Option("md,json", "--format", help="Comma-separated: md, json"),
+    out: Path | None = typer.Option(None, help="Write the report here instead of into the run folder"),
+    scope_file: Path | None = typer.Option(None, "--scope", help="scope.yaml, to also scrub its test-account credentials"),
+    env_file: Path | None = typer.Option(None, help="KEY=VALUE file with those credentials, e.g. lab/.env.lab"),
+) -> None:
+    """Write report.md / report.json for a finished run. Sends nothing. Exit code 1 if the audit log was tampered with."""
+    from seccheck.lab.setup import load_env_file
+    from seccheck.report import FORMATS
+
+    formats = tuple(f.strip().lower() for f in fmt.split(",") if f.strip())
+    if not formats or set(formats) - set(FORMATS):
+        typer.secho(f"--format takes a comma-separated list of: {', '.join(FORMATS)}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(2)
+    scope = None
+    env: dict[str, str] = dict(os.environ)
+    if scope_file is not None:
+        try:
+            scope = load_scope(scope_file)
+        except ScopeError as e:
+            typer.secho(f"INVALID  {scope_file}", fg=typer.colors.RED, err=True)
+            for msg in e.messages:
+                typer.echo(f"  error: {msg}", err=True)
+            raise typer.Exit(1) from None
+        if env_file is not None:
+            env.update(load_env_file(env_file))
+    if not _write_report(run_dir, out, formats, _redactor(scope, env)):
+        raise typer.Exit(1)
 
 
 @tools_app.command("nuclei-setup")

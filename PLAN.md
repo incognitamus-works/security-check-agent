@@ -239,7 +239,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B6 | **Recon (A2):** crawler, forms, JS endpoints, auth and checkout flows → site map | Juice Shop's site map lists its login, basket and API endpoints | Done |
 | B7 | **Orchestrator loop (A1):** plan from site map, run modules, chain findings, verify by re-running each finding; R11 handling | Runs end to end on Juice Shop with no modules and gives a "not applicable" list | Done (loop in code; LLM advisor waits on the model decision) |
 | B8 | **First modules:** C1, C7, C8.4, C8.5 (passive, production-safe) + nuclei wrapper | Finds Juice Shop's exposed files and missing headers | Done (C1.1–C1.5, C1.8, C7.1, C7.3–C7.6, C8.4, C8.5; nuclei in a Docker sandbox) |
-| B9 | **Basic reporter (A6):** Markdown + JSON | A report comes out from B7–B8 | |
+| B9 | **Basic reporter (A6):** Markdown + JSON | A report comes out from B7–B8 | Done (`seccheck report`, written at the end of `seccheck run`; audit log hash chain) |
 | B10 | **C2** authentication (test accounts from environment variables) | Finds Juice Shop's login weaknesses | |
 | B11 | **C3** access control | Finds Juice Shop's cross-user data access | |
 | B12 | **C4** money logic on staging with payment test mode | Finds Juice Shop's basket and coupon bugs | |
@@ -253,7 +253,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 **Carried forward from B1:**
 - C4.4 race tests need parallel bursts, which the global rate limiter spaces out. B12 adds a separate, explicitly capped burst allowance rather than loosening R5.
 - ~~DNS rebinding~~ Resolved in B2: each host is resolved once per run and pinned on all three paths (httpx, TCP, proxy). Internal addresses are refused unless the host is `localhost`, an IP listed in `allowed_hosts`, or `allow_internal_addresses: true`.
-- The audit log is append-only inside SQLite, but someone with file access can still edit it. A hash chain or off-machine copy can come with the reporter (B9).
+- ~~The audit log is append-only inside SQLite, but someone with file access can still edit it.~~ Partly resolved in B9: events are hash-chained and results.json and the report carry the head hash. Someone with file access can still rewrite the whole chain; only a copy of the head kept off the machine catches that (see B9 below).
 
 **Carried forward from B2:**
 - nuclei and ZAP aren't installed yet. `nuclei_args` sets the proxy and turns off interactsh, update checks and non-HTTP templates; B8 runs both scanners in Docker on a network whose only exit is the proxy, adds ZAP's upstream-proxy settings for the installed version, and tests that their off-scope traffic is refused.
@@ -303,6 +303,15 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - nuclei v3.11.1 sometimes stays idle after its last request instead of exiting; the runner watches its progress stats and stops it once it reports 100% and goes quiet. Results are streamed, so none are lost.
 - The nuclei image is 1.3 GB; the sandbox needs Docker Desktop (or `host-gateway` support) and the proxy reachable from containers via `host.docker.internal`. On a Linux engine the proxy would have to listen on the bridge address; untested.
 - ZAP is still not wired (from B2). Nothing in B8 needed it; add it when a module does (passive scan for C5).
+
+**Carried forward from B9:**
+- The hash chain has no secret key, so whoever can write the files can recompute it. The report tells the owner to keep the head hash elsewhere; sending it somewhere automatically (owner's email, a signed timestamp) is not built.
+- results.json records the head *before* the run's last few events (`orchestrator_end`, `run_end`); the report shows the final head. Cutting off only those last events can't be told apart from a normal end unless the final head was kept.
+- The report gives evidence ids with a one-line summary each; the full request/response stays in `evidence.sqlite`. A self-contained export (evidence bodies and screenshots in the report) comes with reporter v2 (B16, HTML).
+- Severity is what each module set; there's no scoring (CVSS-style or business-weighted) yet. That's B16.
+- A bare URL in text may still be turned into a link by some Markdown viewers, but only to the address shown; `[text](url)` links, images and HTML from site content are escaped.
+
+**Decided in B9:** `seccheck report <run dir>` reads `results.json`, `evidence.sqlite` and `audit.sqlite` (read-only, nothing is sent) and writes `report.json` (schema version 1, the same content as the Markdown) and `report.md`; `seccheck run` does this at the end unless `--no-report`. Findings are sorted by severity, then confirmed before unverified; findings that did not reproduce are in their own section, never dropped. Every catalog check is listed by category with its outcome and reason, plus skipped actions (P2), recon summary and run notes. All text is redacted again (pattern rules, plus the scope's test-account credentials with `--scope`/`--env-file`) and escaped in Markdown. Audit events carry `hash = sha256(prev + row)`, chained from the run's `runs` row; `verify_audit_chain` finds edited, removed or inserted rows, and a missing or changed head against the one in results.json. A broken chain is reported in the document and `seccheck report` exits 1. Logs from before B9 are reported as unchained, not as failures.
 
 **Decided in B8:** modules are `ExposureModule` (C1.1, C1.3, C1.4, C1.5, C1.8), `NucleiModule` (C1.2: version headers + nuclei), `ClientSideModule` (C7.1, C7.3–C7.6) and `MailTlsModule` (C8.4, C8.5). Most are `ProbeModule`s: each finding comes from probing one URL, and verification probes it again and needs the same title. Same-title findings at several URLs are merged into one. Exposed-file probes are compared with the site's answer for a random path that can't exist, so single-page apps and soft-404 pages don't cause false positives. A module can raise `NotApplicableError` at run time (C1.8, C8.4, C8.5 on a loopback target) and attach notes to its outcome (`rc.note`). C8.5's TLS handshakes go through `tls_handshake` (scope guard, pin, budget, rate limit, audit; web ports only); C8.4's DNS lookups go to the system resolver and are audited. nuclei runs in Docker on an `--internal` network whose only other member is a socat relay to the scoping proxy, from images pinned by digest; `seccheck tools nuclei-setup` pulls them and fills the templates volume, the only step that talks to the internet. `seccheck run --no-nuclei` skips it.
 

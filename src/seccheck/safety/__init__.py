@@ -1,6 +1,6 @@
 """Safety core: scope guard, limits, kill switch, audit log, scoped network access (B1-B2), do-no-harm gate (B3)."""
 
-from seccheck.safety.audit import AuditLog, redact_url
+from seccheck.safety.audit import AuditHead, AuditLog, ChainCheck, redact_url, verify_audit_chain
 from seccheck.safety.context import SafetyContext, new_run_id
 from seccheck.safety.errors import (
     BudgetExceededError,
@@ -29,10 +29,12 @@ __all__ = [
     "ActionIntent",
     "ApprovalAnswer",
     "ApprovalRequest",
+    "AuditHead",
     "AuditLog",
     "Budget",
     "BudgetExceededError",
     "CallbackApprover",
+    "ChainCheck",
     "ConsoleApprover",
     "Decision",
     "Effect",
@@ -60,4 +62,5 @@ __all__ = [
     "redact_url",
     "tag",
     "tls_handshake",
+    "verify_audit_chain",
 ]

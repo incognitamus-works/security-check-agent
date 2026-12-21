@@ -38,6 +38,15 @@ class ReconSummary(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+class AuditHeadRef(BaseModel):
+    """The audit log's newest event when results.json was written: a copy outside the log, to catch truncation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: int
+    hash: str
+
+
 class RunResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -55,6 +64,7 @@ class RunResult(BaseModel):
     skipped_actions: list[SkippedAction] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     requests_sent: int = 0
+    audit_head: AuditHeadRef | None = None
 
     @model_validator(mode="after")
     def _one_outcome_per_check(self) -> RunResult:
