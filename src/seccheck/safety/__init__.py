@@ -1,6 +1,7 @@
 """Safety core: scope guard, limits, kill switch, audit log, scoped network access (B1-B2), do-no-harm gate (B3)."""
 
 from seccheck.safety.audit import AuditHead, AuditLog, ChainCheck, redact_url, verify_audit_chain
+from seccheck.safety.burst import BURST_MAX, fire_burst
 from seccheck.safety.context import SafetyContext, new_run_id
 from seccheck.safety.errors import (
     BudgetExceededError,
@@ -26,6 +27,7 @@ from seccheck.safety.net import GuardedTransport, ScopedTcp, TlsResult, make_htt
 from seccheck.safety.permits import PermitBook
 
 __all__ = [
+    "BURST_MAX",
     "ActionIntent",
     "ApprovalAnswer",
     "ApprovalRequest",
@@ -56,6 +58,7 @@ __all__ = [
     "TlsResult",
     "UngatedActionError",
     "classify",
+    "fire_burst",
     "make_http_client",
     "new_run_id",
     "normalize_path",

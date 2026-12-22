@@ -28,6 +28,8 @@ class Page(_M):
     content_type: str = ""
     depth: int = 0
     via: str = "link"  # start | link | route | sitemap | redirect
+    logged_in: bool = False  # first seen in the logged-in crawl
+    status_logged_in: int | None = None  # status in the logged-in crawl, if it was visited there
 
 
 class FormField(_M):
@@ -57,6 +59,7 @@ class Endpoint(_M):
     statuses: list[int] = Field(default_factory=list)
     content_types: list[str] = Field(default_factory=list)
     examples: list[str] = Field(default_factory=list)  # up to 3 redacted URLs seen
+    logged_in: bool = False  # first seen in the logged-in crawl
 
     @property
     def key(self) -> tuple[str | None, str, str]:
@@ -108,6 +111,7 @@ class SiteMap(_M):
     started_at: datetime
     finished_at: datetime | None = None
     mode: str = "http"  # http | browser
+    logged_in: bool = False  # a second crawl was done, signed in as a user test account
     pages: list[Page] = Field(default_factory=list)
     routes: list[str] = Field(default_factory=list)  # client-side routes, as URLs
     forms: list[Form] = Field(default_factory=list)
@@ -134,6 +138,11 @@ class SiteMap(_M):
 
     def api_endpoints(self) -> list[Endpoint]:
         return [e for e in self.endpoints if e.api]
+
+    def login_only_pages(self) -> list[Page]:
+        """Pages that only turned up, or only opened, after logging in."""
+        return [p for p in self.pages if p.logged_in or (
+            (p.status or 0) >= 400 and p.status_logged_in is not None and p.status_logged_in < 400)]  # fmt: skip
 
     def save(self, path: str | Path) -> Path:
         path = Path(path)

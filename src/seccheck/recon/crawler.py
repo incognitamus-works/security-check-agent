@@ -26,6 +26,13 @@ Requests a page makes on its own still go through the proxy, which refuses any
 state-changing one without a gate permit (B3), so a page can't make recon
 change anything.
 
+If the scope has a user test account with its credentials set, and the site has
+a login, the crawl is then repeated signed in (B13a, ``recon/login.py``). The
+login itself is the one exception to "never submits", and goes through the
+gate. While signed in, links whose words suggest that a GET does something
+(``/newsletter/enable``) aren't followed either. Pages and endpoints first seen
+in that second crawl are marked ``logged_in``.
+
 Every URL, field name and title saved in the site map goes through the B5
 redactor (token, key and PII patterns, plus each cookie value seen).
 """
@@ -36,15 +43,17 @@ import asyncio
 import hashlib
 import re
 from collections import deque
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 import httpx
 
 from seccheck.evidence.redact import Redactor
 from seccheck.recon import features as feat
+from seccheck.recon import login as signin
 from seccheck.recon import parse
 from seccheck.recon.sitemap import (
     CookieInfo,
@@ -63,20 +72,28 @@ from seccheck.safety.harm import looks_destructive
 from seccheck.safety.net import make_http_client, tag
 from seccheck.safety.permits import needs_permit
 
+if TYPE_CHECKING:
+    from seccheck.safety.gate import HarmGate
+
 TOOL = "recon"
 
 _ASSET_RE = re.compile(
     r"\.(?:png|jpe?g|gif|svg|ico|webp|avif|bmp|css|woff2?|ttf|eot|otf|map|mp4|webm|mp3|wav|ogg|pdf|zip|gz|tgz|rar|7z|exe|dmg|iso)$",
     re.I,
 )
-_LOGOUT_RE = re.compile(r"(?:^|[^a-z])(?:log-?out|sign-?out|logoff)(?:[^a-z]|$)", re.I)
+# Words in a link that suggest following it does something. Only matters while signed in, where a
+# careless GET could change the test account; client-side routes (#/x) only render a view.
+_ACTION_WORDS = frozenset({
+    "save", "apply", "enable", "disable", "activate", "approve", "confirm", "subscribe", "redeem", "claim",
+    "send", "resend", "add", "buy", "pay", "submit", "accept", "reject", "update", "toggle", "generate", "revoke",
+})  # fmt: skip
 _JWT_RE = re.compile(r"^eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*$")
 _XHR_TYPES = {"xhr", "fetch", "websocket", "eventsource"}
 
 
 @dataclass
 class ReconLimits:
-    max_pages: int = 60
+    max_pages: int = 60  # per crawl: the logged-in crawl gets the same number again
     max_depth: int = 4
     max_scripts: int = 25
     max_script_bytes: int = 8 * 1024 * 1024
@@ -101,6 +118,10 @@ class _State:
     cookies: dict[tuple[str, str, str], CookieInfo] = field(default_factory=dict)
     external: set[str] = field(default_factory=set)
     stopped: str | None = None
+    visits: int = 0  # pages loaded in the current crawl
+    tried: list[tuple[str, int, str]] = field(default_factory=list)  # everything taken from the queue
+    later: deque[tuple[str, int, str]] = field(default_factory=deque)  # known URLs, once new ones run out
+    logged_in: bool = False  # in the logged-in crawl
 
 
 def _norm(url: str, keep_route_fragment: bool) -> str:
@@ -119,15 +140,22 @@ class Recon:
         limits: ReconLimits | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         redactor: Redactor | None = None,
+        env: Mapping[str, str] | None = None,
+        gate: HarmGate | None = None,
+        login: bool = True,
     ):
         self.ctx = ctx
         self.browser = browser
         self.limits = limits or ReconLimits()
         self._transport = transport  # tests only: a mock behind the guarded transport
-        # Pattern rules plus every cookie value seen, but not the test-account credentials: recon
-        # never sends them, and a common-word password (DVWA's admin uses "password") would
-        # otherwise wipe that word out of field names and paths.
+        # Pattern rules plus every cookie value seen. The test account's credentials are added at
+        # login, unless they are a plain word: a common-word password (DVWA's admin uses
+        # "password") would otherwise wipe that word out of field names and paths.
         self.redactor = redactor or Redactor()
+        self.env = dict(env or {})
+        self.gate = gate
+        self.login = login
+        self._auth_headers: dict[str, str] = {}  # HTTP mode, signed in; sent to the target's origin only
 
     # -- public -----------------------------------------------------------------------
 
@@ -149,26 +177,119 @@ class Recon:
             else:
                 await self._crawl_http(client, st)
         self._finish(st)
+        if self._can_log_in(st):
+            await self._logged_in_crawl(st)
+            self._finish(st)
         ctx.audit.event(
             ctx.run_id, "recon_end", tool=TOOL,
-            detail={"pages": len(sm.pages), "endpoints": len(sm.endpoints), "stopped": st.stopped},
+            detail={"pages": len(sm.pages), "endpoints": len(sm.endpoints), "stopped": st.stopped,
+                    "logged_in": sm.logged_in, "login_only_pages": len(sm.login_only_pages())},
         )  # fmt: skip
         return sm
 
+    # -- logged-in crawl (B13a) ---------------------------------------------------------
+
+    def _can_log_in(self, st: _State) -> bool:
+        if not self.login or self.gate is None or st.stopped or not self.ctx.scope.test_accounts:
+            return False
+        if st.sm.flow("login") is None:
+            return False
+        if signin.pick_account(self.ctx.scope, self.env) is None:
+            st.sm.notes.append("crawled logged out only: no user test account has its credentials set")
+            return False
+        return True
+
+    async def _logged_in_crawl(self, st: _State) -> None:
+        cred = signin.pick_account(self.ctx.scope, self.env)
+        gate = self.gate
+        assert cred is not None and gate is not None  # _can_log_in
+        for secret in (cred.username, cred.password):
+            if not secret.isalpha():
+                self.redactor.learn(secret)
+
+        def begin(result: signin.LoginResult) -> bool:
+            self.ctx.audit.event(self.ctx.run_id, "recon_login", tool=TOOL, detail={"ok": result.ok, "reason": result.reason})
+            if not result.ok:
+                st.sm.notes.append(f"crawled logged out only: login failed ({self.redactor.text(result.reason)})")
+                return False
+            st.sm.logged_in = st.logged_in = True
+            st.visits = 0
+            st.seen.clear()
+            st.queue.clear()
+            st.later = deque(st.tried)
+            self._enqueue(st, self.ctx.scope.target, 0, "start")
+            return True
+
+        # A new client (empty cookie jar), and in browser mode a new browser: nothing carries over
+        # from the anonymous session.
+        async with make_http_client(self.ctx, inner=self._transport, tool=TOOL) as client:
+            if self.browser:
+                url = signin.login_page(st.sm)
+                if url is None:
+                    st.sm.notes.append("crawled logged out only: found no login form to fill in")
+                    return
+
+                async def sign_in(page: Any) -> signin.LoginResult:
+                    return await signin.browser_login(
+                        self.ctx, gate, page, url, cred,
+                        timeout_s=self.limits.page_timeout_s, settle_s=self.limits.settle_s,
+                    )  # fmt: skip
+
+                await self._crawl_browser(client, st, sign_in=sign_in, begin=begin)
+                return
+            try:
+                result = await signin.http_login(self.ctx, gate, client, st.sm, self.env, cred)
+            except (BudgetExceededError, RunStoppedError) as e:
+                st.stopped = f"{type(e).__name__}: {e}"
+                st.sm.notes.append(f"recon stopped early: {e}")
+                return
+            except (OutOfScopeError, UngatedActionError, httpx.HTTPError) as e:
+                result = signin.LoginResult(False, type(e).__name__)
+            for name, value in result.headers.items():
+                self.redactor.learn(value.removeprefix("Bearer "))
+                self._auth_headers[name] = value
+            for c in client.cookies.jar:
+                self.redactor.learn(c.value or "")
+            if begin(result):
+                await self._crawl_http(client, st)
+            self._auth_headers = {}
+
     # -- queue ------------------------------------------------------------------------
 
-    def _skip_reason(self, url: str) -> str | None:
+    def _next(self, st: _State) -> tuple[str, int, str] | None:
+        while not st.queue and st.later:
+            self._enqueue(st, *st.later.popleft())
+        if not st.queue or st.visits >= self.limits.max_pages or st.stopped:
+            return None
+        item = st.queue.popleft()
+        st.tried.append(item)
+        return item
+
+    def _add_page(self, st: _State, page: Page) -> None:
+        st.visits += 1
+        if st.logged_in:
+            page.status_logged_in = page.status
+            known = next((p for p in st.sm.pages if p.url == page.url), None)
+            if known is not None:
+                known.status_logged_in = page.status
+                return
+            page.logged_in = True
+        st.sm.pages.append(page)
+
+    def _skip_reason(self, url: str, logged_in: bool = False) -> str | None:
         p = urlsplit(url)
         if p.scheme not in ("http", "https"):
             return "not http(s)"
         route = p.fragment if p.fragment.startswith("/") else ""
         target = f"{p.path} {route}"
-        if _LOGOUT_RE.search(target):
+        if signin.LOGOUT_RE.search(target):
             return "logout link: not followed"
         if looks_destructive(url) or looks_destructive(f"http://x{route}"):
             return "looks state-changing: not followed (R8)"
         if needs_permit("GET", url):
             return "would need a do-no-harm permit: not followed"
+        if logged_in and set(re.findall(r"[a-z]+", f"{p.path} {p.query}".lower())) & _ACTION_WORDS:
+            return "may change the test account: not followed while logged in"
         if _ASSET_RE.search(p.path):
             return "static asset"
         for _, v in parse_qsl(p.query):
@@ -193,7 +314,7 @@ class Recon:
         if key in st.seen:
             return
         st.seen.add(key)
-        reason = self._skip_reason(url)
+        reason = self._skip_reason(url, st.logged_in)
         if reason:
             if reason not in ("static asset", "not http(s)"):
                 st.sm.skipped.append(Skipped(url=self.redactor.url(url), reason=reason))
@@ -249,7 +370,8 @@ class Recon:
         if st.stopped:
             return None
         try:
-            r = await client.get(url, extensions=tag(None))
+            same_origin = url.lower().startswith(self._origin().lower() + "/")
+            r = await client.get(url, headers=self._auth_headers if same_origin else {}, extensions=tag(None))
         except (BudgetExceededError, RunStoppedError) as e:
             st.stopped = f"{type(e).__name__}: {e}"
             st.sm.notes.append(f"recon stopped early: {e}")
@@ -285,20 +407,20 @@ class Recon:
         st.cookies.setdefault((info.name, info.domain, info.path), info)
 
     async def _crawl_http(self, client: httpx.AsyncClient, st: _State) -> None:
-        while st.queue and len(st.sm.pages) < self.limits.max_pages and not st.stopped:
-            url, depth, via = st.queue.popleft()
+        while (item := self._next(st)) is not None:
+            url, depth, via = item
             r = await self._get(client, st, url)
             if r is None:
                 continue
             ctype = r.headers.get("content-type", "")
             final = str(r.url)
-            st.sm.pages.append(
-                Page(url=self.redactor.url(final), status=r.status_code, content_type=ctype.split(";")[0], depth=depth,
-                     via="redirect" if r.history else via)
-            )  # fmt: skip
+            title = self.redactor.text(parse.parse_html(r.text, final).title) if "html" in ctype else ""
+            self._add_page(st, Page(
+                url=self.redactor.url(final), status=r.status_code, title=title, content_type=ctype.split(";")[0],
+                depth=depth, via="redirect" if r.history else via,
+            ))  # fmt: skip
             if "html" in ctype:
                 await self._handle_html(client, st, r.text, final, depth)
-                st.sm.pages[-1].title = self.redactor.text(parse.parse_html(r.text, final).title)
             else:
                 self._endpoint(st, "GET", final, "html", status=r.status_code, ctype=ctype)
 
@@ -399,7 +521,7 @@ class Recon:
         key = (method, host, path)
         e = st.endpoints.get(key)
         if e is None:
-            e = st.endpoints[key] = Endpoint(method=method, path=path, host=host)
+            e = st.endpoints[key] = Endpoint(method=method, path=path, host=host, logged_in=st.logged_in)
         for q in params:
             if q not in e.query_params:
                 e.query_params.append(q)
@@ -419,7 +541,12 @@ class Recon:
 
     # -- browser mode ---------------------------------------------------------------------
 
-    async def _crawl_browser(self, client: httpx.AsyncClient, st: _State) -> None:
+    async def _crawl_browser(
+        self, client: httpx.AsyncClient, st: _State, *,
+        sign_in: Callable[[Any], Awaitable[signin.LoginResult]] | None = None,
+        begin: Callable[[signin.LoginResult], bool] | None = None,
+    ) -> None:
+        """One crawl in a fresh browser. With ``sign_in``, log in first and only go on if ``begin`` says so."""
         from seccheck.safety.proxy import ScopingProxy
         from seccheck.tools.browser import scoped_browser
 
@@ -450,11 +577,34 @@ class Recon:
             p.on("websocket", on_websocket)
             return p
 
+        before = list(st.endpoints.values())
+
+        def drain_requests(just_logged_in: bool = False) -> None:
+            for method, rurl, rtype in seen_requests:
+                decision = self.ctx.guard.check_url(rurl.replace("ws", "http", 1) if rurl.startswith("ws") else rurl)
+                if not decision:
+                    self._out_of_scope(st, rurl, decision.reason or "out of scope")
+                    continue
+                status, ctype = statuses.get((method, rurl), (None, ""))
+                src = "websocket" if rtype == "websocket" else "xhr"
+                e = self._endpoint(st, method, rurl, src, status=status, ctype=ctype)
+                if just_logged_in and method == "GET" and e not in before:
+                    e.logged_in = True  # what the app loads right after login; the login POST itself is public
+            seen_requests.clear()
+            statuses.clear()
+
         async with ScopingProxy(self.ctx, default_tool=TOOL) as proxy, scoped_browser(self.ctx, proxy) as bctx:
             page = await fresh_page()
             doc_status: int | None = None
-            while st.queue and len(st.sm.pages) < self.limits.max_pages and not st.stopped:
-                url, depth, via = st.queue.popleft()
+            if sign_in is not None and begin is not None:
+                result = await sign_in(page)
+                for secret in [c.get("value", "") for c in await bctx.cookies()] + await signin.stored_tokens(page):
+                    self.redactor.learn(secret)  # before anything this session shows is saved
+                drain_requests(just_logged_in=result.ok)
+                if not begin(result):
+                    return
+            while (item := self._next(st)) is not None:
+                url, depth, via = item
                 if self.ctx.kill.reason:
                     st.stopped = f"kill switch: {self.ctx.kill.reason}"
                     break
@@ -485,20 +635,12 @@ class Recon:
                     continue
                 html = await page.content()
                 title = await page.title()
-                st.sm.pages.append(
-                    Page(url=self.redactor.url(final), status=doc_status, title=self.redactor.text(title)[:200],
-                         content_type="text/html", depth=depth, via=via)
-                )  # fmt: skip
+                self._add_page(st, Page(
+                    url=self.redactor.url(final), status=doc_status, title=self.redactor.text(title)[:200],
+                    content_type="text/html", depth=depth, via=via,
+                ))  # fmt: skip
                 await self._handle_html(client, st, html, final, depth)
-                for method, rurl, rtype in seen_requests:
-                    decision = self.ctx.guard.check_url(rurl.replace("ws", "http", 1) if rurl.startswith("ws") else rurl)
-                    if not decision:
-                        self._out_of_scope(st, rurl, decision.reason or "out of scope")
-                        continue
-                    status, ctype = statuses.get((method, rurl), (None, ""))
-                    src = "websocket" if rtype == "websocket" else "xhr"
-                    self._endpoint(st, method, rurl, src, status=status, ctype=ctype)
-                seen_requests.clear()
+                drain_requests()
             for c in await bctx.cookies():
                 info = CookieInfo(
                     name=c["name"], domain=c.get("domain", ""), path=c.get("path", "/"), secure=bool(c.get("secure")),
@@ -520,6 +662,7 @@ class Recon:
                 target.sources = list(dict.fromkeys([*target.sources, *e.sources]))
                 target.query_params = list(dict.fromkeys([*target.query_params, *e.query_params]))
                 target.api = target.api or e.api
+                target.logged_in = target.logged_in and e.logged_in
                 continue
             merged.append(e)
         sm.endpoints = sorted(merged, key=lambda e: (e.host, e.path, e.method or ""))
@@ -528,8 +671,10 @@ class Recon:
         feat.tech_from_cookies(sm.cookies, lambda n, ev: feat.merge_tech(sm.tech, n, ev))
         sm.platforms = sorted(st.platforms)
         sm.external_hosts = sorted(st.external)
+        sm.skipped = list({(s.url, s.reason): s for s in sm.skipped}.values())  # both crawls skip the same links
         if st.queue and not st.stopped:
-            sm.notes.append(f"page limit ({self.limits.max_pages}) reached; {len(st.queue)} queued URLs not visited")
+            which = " in the logged-in crawl" if st.logged_in else ""
+            sm.notes.append(f"page limit ({self.limits.max_pages}) reached{which}; {len(st.queue)} queued URLs not visited")
         feat.classify(sm, js_websocket=st.js_websocket, js_jwt=st.js_jwt, jwt_cookies=sorted(st.jwt_cookies))
         sm.finished_at = datetime.now(UTC)
 

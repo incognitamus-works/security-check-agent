@@ -32,19 +32,26 @@ from seccheck.safety.permits import needs_permit
 
 EXT_CHECK_ID = "seccheck.check_id"
 EXT_CLEANUP = "seccheck.cleanup"
+EXT_BURST = "seccheck.burst"  # part of an approved, capped parallel burst (C4.4): skip the rate-limit spacing
 EXT_AUDIT_ID = "seccheck.audit_id"  # on responses: the audit log's "request" event id
 
 _FORBIDDEN_CLIENT_KWARGS = {"transport", "mounts", "proxy", "proxies", "trust_env", "app"}
 
 
-def tag(check_id: str | None = None, *, cleanup: bool = False) -> dict[str, Any]:
+def tag(check_id: str | None = None, *, cleanup: bool = False, burst: bool = False) -> dict[str, Any]:
     """Request extensions that attribute a request to a check, e.g. ``client.get(url, extensions=tag("C1.1"))``.
 
     ``cleanup=True`` is for R7.5 refunds/cancellations only: it still goes
     through the scope guard, rate limit and audit log, but is allowed after the
     kill switch and beyond the budget.
+
+    ``burst=True`` is for a race-condition test's capped parallel burst (C4.4):
+    the requests still go through the scope guard, the gate permit, the budget
+    and the audit log, but skip the rate limiter's even spacing so they can race
+    each other. Only ``seccheck.safety.burst.fire_burst`` sets it, after the gate
+    approved the burst as one action and a hard cap limited how many go out.
     """
-    return {EXT_CHECK_ID: check_id, EXT_CLEANUP: cleanup}
+    return {EXT_CHECK_ID: check_id, EXT_CLEANUP: cleanup, EXT_BURST: burst}
 
 
 class GuardedTransport(httpx.AsyncBaseTransport):
@@ -57,6 +64,7 @@ class GuardedTransport(httpx.AsyncBaseTransport):
         ctx = self._ctx
         check_id = request.extensions.get(EXT_CHECK_ID)
         cleanup = bool(request.extensions.get(EXT_CLEANUP, False))
+        burst = bool(request.extensions.get(EXT_BURST, False))
         url = str(request.url)
         where = dict(tool=self._tool, check_id=check_id, method=request.method, target=redact_url(url))
 
@@ -107,7 +115,8 @@ class GuardedTransport(httpx.AsyncBaseTransport):
             ctx.audit.event(ctx.run_id, "refused_budget", **where, detail=str(e))
             raise
 
-        await ctx.limiter.wait()
+        if not burst:  # a burst (C4.4) is let through together on purpose; it is already capped and gated
+            await ctx.limiter.wait()
         try:  # the kill switch may have been hit while we waited
             ctx.kill.check(cleanup=cleanup)
         except RunStoppedError as e:

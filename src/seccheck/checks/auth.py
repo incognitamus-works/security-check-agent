@@ -23,26 +23,35 @@ are quoted as data, never acted on (R11).
 
 from __future__ import annotations
 
+import re
 import secrets
 from typing import Any
 
 from seccheck.checks._common import origin
 from seccheck.checks.auth_session import (
     Credential,
+    LoginUnavailableError,
     attempt_login,
     credentials,
     decode_jwt,
+    isolated_jar,
     login,
     login_url,
+    prepare_login,
+    send_login,
 )
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.models.findings import Finding, Severity
-from seccheck.safety import ActionIntent, Effect, tag
+from seccheck.safety import ActionIntent, Effect
 
 # How many failed attempts C2.1 sends before concluding there is no throttling. Kept small on purpose.
 BRUTE_FORCE_ATTEMPTS = 6
 # A JWT lifetime longer than this (seconds) is called out. One day.
 LONG_JWT_LIFETIME_S = 24 * 3600
+# Sites with a login form often announce a lockout in the page and still answer 200.
+_THROTTLE_RE = re.compile(
+    r"too many|rate.?limit|try again (?:in|later)|(?:account|login)[^.<]{0,40}(?:locked|blocked)|temporarily|captcha", re.I
+)
 
 
 def _https(rc: RunContext) -> bool:
@@ -203,8 +212,10 @@ class AuthModule(CheckModule):
         existing = Credential("user", users[0].username, "wrong-" + secrets.token_hex(4))
         unknown = Credential("user", f"nobody-{secrets.token_hex(6)}@{self._mail_domain(rc)}", "wrong-" + secrets.token_hex(4))
 
-        real = await attempt_login(rc, "C2.3", existing, url=url, label="enumeration: existing account, wrong password")
-        fake = await attempt_login(rc, "C2.3", unknown, url=url, label="enumeration: unknown account, wrong password")
+        with isolated_jar(rc):  # these must not disturb the session the other checks share
+            real = await attempt_login(rc, "C2.3", existing, url=url, label="enumeration: existing account, wrong password")
+            rc.http.cookies.clear()
+            fake = await attempt_login(rc, "C2.3", unknown, url=url, label="enumeration: unknown account, wrong password")
         if real.status is None or fake.status is None:  # a request couldn't be sent (gate/scope/network)
             rc.note("C2.3", "could not send both comparison logins; enumeration not assessed")
             return []
@@ -236,8 +247,21 @@ class AuthModule(CheckModule):
     async def _brute_force(self, rc: RunContext) -> list[FindingDraft]:
         if not credentials(rc, "user"):
             raise NotApplicableError("needs a user test account to confirm a login endpoint to probe")
-        url = login_url(rc)
+        with isolated_jar(rc):  # logged out, and the session the other checks share stays as it was
+            return await self._failed_burst(rc)
+
+    async def _failed_burst(self, rc: RunContext) -> list[FindingDraft]:
         throwaway = f"bruteprobe-{secrets.token_hex(6)}@{self._mail_domain(rc)}"
+
+        def guess() -> Credential:
+            return Credential("user", throwaway, "wrong-" + secrets.token_hex(4))
+
+        try:
+            prepared = await prepare_login(rc, "C2.1", guess())
+        except LoginUnavailableError as e:
+            rc.note("C2.1", f"{e.detail}; brute-force protection not assessed")
+            return []
+        url = prepared.url
         intent = ActionIntent(
             check_id="C2.1", method="POST", url=url,
             what=f"Send {BRUTE_FORCE_ATTEMPTS} failed login attempts for a throwaway address to see if the endpoint throttles",
@@ -250,25 +274,41 @@ class AuthModule(CheckModule):
 
         statuses: list[int] = []
         first_ev = last_ev = None
+        first_text = ""
+        throttled = False
         for i in range(BRUTE_FORCE_ATTEMPTS):
-            body = {"email": throwaway, "password": "wrong-" + secrets.token_hex(4)}
             try:
-                resp = await rc.http.request("POST", url, json=body, headers={"Content-Type": "application/json"},
-                                             follow_redirects=True, extensions=tag("C2.1"))  # fmt: skip
+                if i:  # a form needs a fresh CSRF token for each attempt
+                    prepared = await prepare_login(rc, "C2.1", guess())
+                    if prepared.url != url:
+                        break  # the approval covers one URL only
+                resp = await send_login(rc, "C2.1", prepared)
+            except LoginUnavailableError as e:
+                if e.status is not None and e.status < 500:  # it loaded before; now it refuses us
+                    statuses.append(e.status)
+                    throttled = True
+                break
             except Exception:  # noqa: BLE001 - network hiccup mid-burst: stop and report what we have
                 break
             statuses.append(resp.status_code)
             if i == 0:
+                first_text = resp.text
                 first_ev = rc.evidence.record_http(resp, check_id="C2.1", label="brute-force: first attempt")
+            elif _THROTTLE_RE.search(resp.text) and not _THROTTLE_RE.search(first_text):
+                throttled = True
             last_ev = rc.evidence.record_http(resp, check_id="C2.1", label=f"brute-force: attempt {i + 1}")
 
-        throttled = any(s in (429, 423) for s in statuses)
+        throttled = throttled or any(s in (429, 423) for s in statuses)
         if not statuses:
             rc.note("C2.1", "no attempts completed; brute-force protection not assessed")
             return []
         if throttled:
-            rc.note("C2.1", f"the login endpoint began refusing attempts (status {sorted(set(statuses))}) within "
+            rc.note("C2.1", f"the login endpoint began refusing or slowing attempts (status {sorted(set(statuses))}) within "
                             f"{len(statuses)} tries")  # fmt: skip
+            return []
+        if len(statuses) < BRUTE_FORCE_ATTEMPTS:  # too few tries to say there is no limit
+            rc.note("C2.1", f"only {len(statuses)} of {BRUTE_FORCE_ATTEMPTS} attempts could be sent; "
+                            "brute-force protection not assessed")  # fmt: skip
             return []
         return [FindingDraft(
             title="Login endpoint does not throttle repeated failed attempts",
