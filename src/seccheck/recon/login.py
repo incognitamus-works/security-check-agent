@@ -6,7 +6,7 @@ again. This module only does the signing in:
 
 * ``browser_login`` types the credentials into the site's own login form, so
   the app stores its session the way it normally does (cookie, localStorage).
-* ``http_login`` sends the same gated JSON login the C2/C3 checks use.
+* ``http_login`` sends the same gated login the C2/C3/C4 checks use (the site's form, or JSON).
 
 Rules:
 
@@ -123,7 +123,9 @@ async def http_login(
         return LoginResult(False, s.detail or "no session")
     if s.token:
         return LoginResult(True, headers={"Authorization": f"Bearer {s.token}"})
-    # A cookie alone proves little: many sites hand one to every visitor. Look at a page.
+    if s.confirmed:
+        return LoginResult(True)
+    # JSON login: a cookie alone proves little: many sites hand one to every visitor. Look at a page.
     url = login_page(sm) or ctx.scope.target
     r = await client.get(url)
     if r.status_code < 400 and (

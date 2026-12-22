@@ -244,7 +244,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B11 | **C3** access control | Finds Juice Shop's cross-user data access | Done for C3.1, C3.2, C3.4 (basket IDOR and two user listings found on Juice Shop); C3.3/C3.5/C3.6 and the logged-in browser crawl carried forward |
 | B12 | **C4** money logic on staging with payment test mode | Finds Juice Shop's basket and coupon bugs | Done for C4.0, C4.2, C4.3 (negative/zero/fractional quantities and a coupon endpoint that acts on another account's basket found on Juice Shop); the rest of C4 and the race-burst allowance carried forward |
 | B13 | **R7** production purchases: spend ledger, caps, refunds, reconciliation table | Dry run against a fake shop stays within caps and refunds every order | Done (`SpendLedger`; tested against a fake shop). No shipped check places orders yet |
-| B13a | **Catch-up:** logged-in crawl, then the high-priority checks left over from B8 and B10–B12: C2.4, C2.5, C2.11, C2.13, C3.3, C3.6, C4.1, C4.4, C4.5, C4.6, C4.7, C4.11, C7.2 | The site map includes pages found only after login, and each check has a module tested against a lab target or fake shop | In progress: logged-in crawl done (Juice Shop and DVWA); the 13 checks not started |
+| B13a | **Catch-up:** logged-in crawl, then the high-priority checks left over from B8 and B10–B12: C2.4, C2.5, C2.11, C2.13, C3.3, C3.6, C4.1, C4.4, C4.5, C4.6, C4.7, C4.11, C7.2 | The site map includes pages found only after login, and each check has a module tested against a lab target or fake shop | In progress: logged-in crawl and form login for the checks done (Juice Shop and DVWA); the 13 checks not started |
 | B14 | **C5, C6** (capped), rest of **C8** | Results on DVWA match its known issues | |
 | B15 | **C10** chatbot module + **§7** config questionnaire | Tested against a small chatbot built for the lab | |
 | B16 | **Reporter v2:** HTML, severity scoring, `seccheck retest` | A re-test after a fix shows the finding as fixed | |
@@ -259,12 +259,20 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 
 **Decided in B13a (logged-in crawl):** after the logged-out crawl, recon signs in once as the first *user* test account (never the admin one) and crawls again with its own page limit (`recon/login.py`; `--no-login` turns it off).
 - **Browser mode** fills in the site's own login form. Only a POST that carries both the typed username and password is put to the do-no-harm gate, once; any other write is still refused by the proxy. A form that would put the password in the URL is aborted.
-- **HTTP mode** uses the same JSON login as C2/C3. A cookie alone doesn't count as a login unless the site also stops showing its login form.
+- **HTTP mode** uses the same login as the C2/C3/C4 checks (the site's form, or JSON; see below). After a JSON login, a cookie alone doesn't count as a login unless the site also stops showing its login form.
 - While signed in, links that look like they do something (`enable`, `save`, `subscribe`, ...) aren't followed, on top of the usual logout and destructive ones. A failed login is noted and the logged-out map is kept.
 - The site map marks pages and endpoints first seen after login (`logged_in`), and pages that were refused before and opened after (`status_logged_in`).
 
+**Decided in B13a (form login for the checks):** `auth_session` now logs in through a classic HTML form when recon saw one (`method="post"`, one password field), and with JSON otherwise (`checks/login_form.py`).
+- The login page is loaded again for every attempt, so each one carries its own CSRF token, plus the form's other fields. The POST still needs a permit from the gate; a form that posts out of scope, to a destructive-looking URL, or redirects the credentials on (307/308) is not used.
+- Success is read from the page the login lands on (a logout link, or no login form any more), never from a cookie alone.
+- C2.1 and C2.3 send their wrong passwords from an empty cookie jar, so they can't disturb the session the other checks share. C2.1 also notices a lockout that is only announced in the page text, and reports nothing if it couldn't send all its attempts.
+- CSRF cookies (`XSRF-TOKEN`, `csrftoken`) no longer count as session cookies.
+
 **Open after the logged-in crawl:**
-- The C2/C3/C4 checks still log in with JSON only (`auth_session.login`), so they can't log in to a site with a classic form and CSRF token, such as DVWA. The browser crawl can. Sharing that login with the checks is needed before they work on such sites. HTTP-mode recon has the same limit.
+- A form that only exists after JavaScript has run can't be posted by the checks (they fall back to JSON); the browser crawl can still use it. Logins that ask for the username and password on separate pages don't work in either.
+- C2.3 compares HTTP statuses only, and form sites usually answer a failed login with the same status, so a difference in the page's wording is not noticed yet.
+- C3.1 and C3.2 compare JSON APIs. On a site made only of HTML pages they log in but find nothing to compare, as on DVWA. C3.6 (B13a) is the first check that needs per-user pages.
 - A site that asks for a second factor, or hashes the password in the browser before sending it, is crawled logged out only.
 - "Only after login" is relative to what the logged-out crawl reached: if that crawl hit its page limit, a public page can be marked as well.
 - Session loss in the middle of the crawl isn't detected.
