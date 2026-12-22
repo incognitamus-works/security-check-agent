@@ -23,8 +23,8 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B12 | C4 money logic on staging, own test baskets only: passive money-flow review, quantity validation, coupon ownership (nothing checked out or paid; added items removed) | Partly (C4.0, C4.2, C4.3) |
 | B13 | R7 spend ledger: one place to pay, hard caps (per order, total, count), refunds every order at the end (also after a stop), reconciliation table in results and report | Done (no check places orders yet) |
 | B13a | Catch-up: logged-in crawl and the high-priority checks left over from C2, C3, C4 and C7 | Done (logged-in crawl, form login, 7 account/access checks, and the 6 money checks C4.1/C4.4/C4.5/C4.6/C4.7/C4.11 with a capped parallel-burst allowance) |
-| B14 | C5 injection, C6 availability (capped), the rest of C8 | In progress (C5.1 SQLi, C5.2 reflected XSS, C5.3 command injection/SSTI, C5.5 path traversal over GET parameters; C5.4 SSRF + C5.7 XXE via the callback server) |
-| B15+ | Rest of C5/C6, chatbot checks (C10), HTML report and re-test, benchmark | Planned |
+| B14 | C5 injection, C6 availability (capped), the rest of C8 | In progress (all of C5: SQLi, XSS, command injection/SSTI, path traversal, SSRF, XXE, file upload, email injection, CSV injection) |
+| B15+ | C6 availability and the rest of C8, chatbot checks (C10), HTML report and re-test, benchmark | Planned |
 
 ## How it stays safe
 

@@ -165,6 +165,7 @@ def installed_modules() -> list[CheckModule]:
     from seccheck.checks.client_side import ClientSideModule
     from seccheck.checks.exposure import ExposureModule
     from seccheck.checks.injection import InjectionModule
+    from seccheck.checks.input_abuse import InputAbuseModule
     from seccheck.checks.mail_tls import MailTlsModule
     from seccheck.checks.money import MoneyModule
     from seccheck.checks.nuclei import NucleiModule
@@ -173,4 +174,4 @@ def installed_modules() -> list[CheckModule]:
 
     return [ExposureModule(), NucleiModule(), ClientSideModule(), MailTlsModule(), AuthModule(), AccountModule(),
             AccessControlModule(), MoneyModule(), PaymentsModule(), RequestForgeryModule(), InjectionModule(),
-            BlindCallbackModule()]
+            BlindCallbackModule(), InputAbuseModule()]
