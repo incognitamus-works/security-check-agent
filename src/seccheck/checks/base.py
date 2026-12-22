@@ -159,12 +159,14 @@ class ModuleRegistry:
 def installed_modules() -> list[CheckModule]:
     """The modules shipped with seccheck."""
     from seccheck.checks.access import AccessControlModule
+    from seccheck.checks.account import AccountModule
     from seccheck.checks.auth import AuthModule
     from seccheck.checks.client_side import ClientSideModule
     from seccheck.checks.exposure import ExposureModule
     from seccheck.checks.mail_tls import MailTlsModule
     from seccheck.checks.money import MoneyModule
     from seccheck.checks.nuclei import NucleiModule
+    from seccheck.checks.request_forgery import RequestForgeryModule
 
-    return [ExposureModule(), NucleiModule(), ClientSideModule(), MailTlsModule(), AuthModule(), AccessControlModule(),
-            MoneyModule()]
+    return [ExposureModule(), NucleiModule(), ClientSideModule(), MailTlsModule(), AuthModule(), AccountModule(),
+            AccessControlModule(), MoneyModule(), RequestForgeryModule()]

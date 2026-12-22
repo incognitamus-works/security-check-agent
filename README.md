@@ -22,7 +22,7 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B11 | C3 access control between the run's own test accounts: IDOR, other accounts' records in listings, admin APIs reachable by a user, data served without login (GET only) | Partly (C3.1, C3.2, C3.4) |
 | B12 | C4 money logic on staging, own test baskets only: passive money-flow review, quantity validation, coupon ownership (nothing checked out or paid; added items removed) | Partly (C4.0, C4.2, C4.3) |
 | B13 | R7 spend ledger: one place to pay, hard caps (per order, total, count), refunds every order at the end (also after a stop), reconciliation table in results and report | Done (no check places orders yet) |
-| B13a | Catch-up: logged-in crawl and the high-priority checks left over from C2, C3, C4 and C7 | In progress (logged-in crawl and form login done) |
+| B13a | Catch-up: logged-in crawl and the high-priority checks left over from C2, C3, C4 and C7 | In progress (logged-in crawl, form login, and 7 account/access checks done) |
 | B14+ | C5/C6, the rest of C8, chatbot checks (C10), HTML report and re-test, benchmark | Planned |
 
 ## How it stays safe

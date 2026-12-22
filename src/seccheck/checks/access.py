@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -50,6 +51,7 @@ from seccheck.checks.auth_session import (
     isolated_jar,
     login_isolated,
 )
+from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.models.findings import Finding, Severity
 from seccheck.safety.harm import DESTRUCTIVE_WORDS, looks_destructive
@@ -171,9 +173,13 @@ def _account(label: str, session: Session) -> Account:
 
 
 class AccessControlModule(CheckModule):
-    check_ids = ("C3.1", "C3.2", "C3.4")
+    check_ids = ("C3.1", "C3.2", "C3.3", "C3.4", "C3.6")
 
     async def run(self, check_id: str, rc: RunContext) -> list[FindingDraft]:
+        if check_id == "C3.3":
+            return await self._mass_assignment(rc)
+        if check_id == "C3.6":
+            return await self._guessable_links(rc)
         survey = await self._survey(rc, check_id)
         for n in survey.notes:
             rc.note(check_id, n)
@@ -189,6 +195,14 @@ class AccessControlModule(CheckModule):
         return []
 
     async def verify(self, check_id: str, finding: Finding, rc: RunContext) -> VerifyResult | None:
+        if check_id in ("C3.3", "C3.6"):
+            try:
+                again = await self.run(check_id, rc)
+            except NotApplicableError as e:
+                return VerifyResult(False, note=f"could not check again: {e.reason}")
+            if any(d.title == finding.title for d in again):
+                return VerifyResult(True, note="checked again: still present")
+            return VerifyResult(False, note="checked again: not seen the second time")
         # One fresh survey, shared by every C3 verification: a second, independent reproduction.
         try:
             survey = await self._survey(rc, check_id, key="c3:verify-survey")
@@ -449,3 +463,206 @@ class AccessControlModule(CheckModule):
             reproduction=(f"GET {url} with no cookies or Authorization header",),
             evidence_ids=(ev,) if ev else (), tags=("missing_auth", "pii_exposure"),
         )  # fmt: skip
+
+
+    # -- C3.3 mass assignment (staging only) -------------------------------------------------
+
+    _PRIV_FIELDS = {"role": "admin", "isAdmin": True, "isAdministrator": True, "admin": True,
+                    "is_admin": True, "isStaff": True, "verified": True, "emailVerified": True}  # fmt: skip
+
+    def _registration_url(self, rc: RunContext) -> str | None:
+        base = origin(rc.scope.target)
+        flow = rc.sitemap.flow("registration")
+        for ep in flow.endpoints if flow else []:  # "METHOD /path"
+            method, _, path = ep.partition(" ")
+            if method.upper() == "POST" and "login" not in path.lower():
+                return base + path
+        for f in rc.sitemap.forms:
+            if "registration" in f.kinds and f.action and f.method.upper() == "POST" and f.action.startswith(base):
+                return f.action
+        return None
+
+    async def _mass_assignment(self, rc: RunContext) -> list[FindingDraft]:
+        url = self._registration_url(rc)
+        if url is None:
+            raise NotApplicableError("recon found no registration endpoint to send extra fields to")
+        if looks_destructive(url):
+            raise NotApplicableError("the registration endpoint has a destructive-looking URL; not tested")
+        domain = (getattr(rc.scope, "test_inbox", None) and rc.scope.test_inbox.domain) or "seccheck-test.invalid"
+        with isolated_jar(rc):
+            control = await self._register(rc, url, domain, extra=None)
+            if control is None or not isinstance(control, dict):
+                rc.note("C3.3", "the registration endpoint did not return a readable account record, so extra fields "
+                                "could not be compared; mass assignment not assessed")  # fmt: skip
+                return []
+            tampered = await self._register(rc, url, domain, extra=self._PRIV_FIELDS)
+            if not isinstance(tampered, dict):
+                rc.note("C3.3", "the tampered registration was refused or returned no record; not assessed")
+                return []
+        out: list[FindingDraft] = []
+        for field, value in self._PRIV_FIELDS.items():
+            got, base_got = self._record_field(tampered, field), self._record_field(control, field)
+            if got is not None and self._matches(got, value) and not self._matches(base_got, value):
+                out.append(FindingDraft(
+                    title=f"Registration accepts a privileged field from the client ({field})",
+                    severity=Severity.HIGH, url=url,
+                    description=f"Sending an extra '{field}' field in the sign-up request set it on the new account "
+                                f"(the account came back with {field}={got!r}), while a normal sign-up did not. The "
+                                "server trusts fields the client sent instead of setting them itself (mass assignment).",
+                    business_impact="A customer can register themselves as an administrator or as a verified/paid "
+                                    "user, taking control or getting benefits they never paid for.",
+                    recommendation=f"Never bind request fields straight to the model. Accept only an explicit allow-"
+                                   f"list of fields on sign-up; set '{field}' and other privileges on the server.",
+                    reproduction=(f"POST {url} with the normal fields plus \"{field}\": {value!r}",
+                                  f"The created account has {field} set to that value"),
+                    tags=("mass_assignment",),
+                ))  # fmt: skip
+                break  # one finding is enough; the others would say the same
+        if not out:
+            rc.note("C3.3", "extra privileged fields sent at sign-up were not reflected on the new account")
+        return out
+
+    async def _register(self, rc: RunContext, url: str, domain: str, extra: dict | None) -> object | None:
+        pw = "Sc!" + secrets.token_urlsafe(12)
+        email = f"sc-mass-{secrets.token_hex(5)}@{domain}"
+        body = {"email": email, "username": email.split("@")[0], "password": pw, "passwordRepeat": pw,
+                "repeatPassword": pw, "passwordConfirm": pw, "password_confirmation": pw,
+                "securityQuestion": {"id": 2}, "securityAnswer": secrets.token_hex(6)}  # fmt: skip
+        if extra:
+            body.update(extra)
+        label = "mass-assignment: tampered sign-up" if extra else "mass-assignment: control sign-up"
+        intent = ActionIntent(
+            check_id="C3.3", method="POST", url=url,
+            what=("Register a throwaway account with extra privileged fields" if extra
+                  else "Register a throwaway control account"),
+            risk="Creates a throwaway account on staging; it cannot be auto-deleted, so it is left behind.",
+            effects=frozenset({Effect.WRITE}), own_test_data=True, reversible=False,
+        )  # fmt: skip
+        if not await rc.gate.authorize(intent):
+            return None
+        try:
+            resp = await rc.http.request("POST", url, json=body, headers={"Content-Type": "application/json"},
+                                         follow_redirects=True, extensions=tag("C3.3"))  # fmt: skip
+        except (OutOfScopeError, httpx.HTTPError):
+            return None
+        rc.evidence.record_http(resp, check_id="C3.3", label=label)
+        if resp.status_code >= 400 or "json" not in resp.headers.get("content-type", "").lower():
+            return resp.status_code
+        try:
+            data = resp.json()
+        except ValueError:
+            return resp.status_code
+        return data.get("data", data) if isinstance(data, dict) else data
+
+    @staticmethod
+    def _record_field(record: dict, field: str) -> object | None:
+        low = {k.lower(): v for k, v in record.items()}
+        return low.get(field.lower())
+
+    @staticmethod
+    def _matches(got: object, want: object) -> bool:
+        if isinstance(want, bool):
+            return got is True or (isinstance(got, str) and got.lower() in ("true", "1", "yes"))
+        return isinstance(got, str) and got.lower() == str(want).lower()
+
+    # -- C3.6 guessable private links --------------------------------------------------------
+
+    _DOC_WORDS = frozenset({"invoice", "invoices", "receipt", "receipts", "order", "orders", "share", "shared",
+                            "document", "documents", "export", "exports", "download", "downloads", "report",
+                            "reports", "statement", "statements", "ftp", "attachment", "attachments"})  # fmt: skip
+
+    async def _guessable_links(self, rc: RunContext) -> list[FindingDraft]:
+        users = credentials(rc, "user")
+        if not users:
+            raise NotApplicableError("needs a user test account to find a document only it should see")
+        with isolated_jar(rc):
+            s = await login_isolated(rc, users[0], "C3.6")
+            if not s.authenticated:
+                rc.note("C3.6", f"could not log in the test account ({s.detail or 'no session'}); not assessed")
+                return []
+            urls = self._document_urls(rc, s)
+            if not urls:
+                rc.note("C3.6", "recon found no per-user document link (invoice, order, receipt, export) with a "
+                                "concrete id to test")  # fmt: skip
+                return []
+            out: list[FindingDraft] = []
+            done: set[str] = set()
+            for template, url, ident in urls:
+                if template in done:
+                    continue
+                as_owner = await self._doc_get(rc, url, s)
+                if as_owner is None or as_owner.status_code != 200 or not as_owner.content:
+                    continue
+                as_anon = await self._doc_get(rc, url, None)
+                if as_anon is None or as_anon.status_code != 200 or as_anon.content != as_owner.content:
+                    continue  # the link needs a login after all
+                done.add(template)
+                weak = self._guessable_id(ident)
+                ev = rc.evidence.record_http(as_anon, check_id="C3.6", label=f"document reachable without login: {template}")
+                out.append(FindingDraft(
+                    title=f"Private document is reachable without login at {template}",
+                    severity=Severity.HIGH if weak else Severity.MEDIUM, url=url,
+                    description=f"A document that belongs to the test account was returned to a request with no "
+                                f"session at all. Its link uses the identifier {self._id_shape(ident)}"
+                                + (f", which is {weak}, so other customers' documents can be found by changing it. "
+                                   if weak else ". ")
+                                + "Neighbouring ids were not requested, to avoid reading real customers' documents.",
+                    business_impact="Anyone with the link, or who guesses the id, can read customers' invoices, "
+                                    "orders or exports - personal and financial data - without an account.",
+                    recommendation="Require a login and check ownership for per-user documents, and use long random "
+                                   "identifiers (or signed, expiring links) instead of sequential ids.",
+                    reproduction=(f"As the test account, open {url}", f"Request the same URL with no cookies or token",
+                                  "The document still comes back"),
+                    evidence_ids=(ev,) if ev else (),
+                    tags=("guessable_link", "missing_auth") if weak else ("missing_auth",),
+                ))  # fmt: skip
+                if len(out) >= 3:
+                    break
+            if not out:
+                rc.note("C3.6", "the per-user documents found all required a login")
+            return out
+
+    def _document_urls(self, rc: RunContext, s: Session) -> list[tuple[str, str, str]]:
+        """(template, url, identifier) for per-user documents the account can reach. GET only."""
+        base = origin(rc.scope.target)
+        out: list[tuple[str, str, str]] = []
+        seen: set[str] = set()
+
+        def add(template: str, path: str, ident: str) -> None:
+            if path not in seen and safe_to_get(path):
+                seen.add(path)
+                out.append((template, base + path, ident))
+
+        for e in rc.sitemap.api_endpoints() + [x for x in rc.sitemap.endpoints if not x.api]:
+            if e.method not in (None, "GET") or not (path_words(e.path) & self._DOC_WORDS):
+                continue
+            last = e.path.rsplit("/", 1)[-1]
+            if last in _PLACEHOLDERS:
+                for key, val in s.ids.items():  # fill the id with one the account actually owns
+                    add(e.path, e.path[: -len(last)] + val, val)
+            elif "{" not in e.path:
+                for ex in e.examples:  # a concrete id recon already saw on this path
+                    ident = urlsplit(ex).path.rsplit("/", 1)[-1]
+                    if ident and ident != last:
+                        add(e.path + "/" + ident, urlsplit(ex).path, ident)
+        return out[:10]
+
+    async def _doc_get(self, rc: RunContext, url: str, s: Session | None) -> httpx.Response | None:
+        headers = {"Accept": "*/*", **identity_headers(rc, s)}
+        return await fetch(rc, "C3.6", url, headers=headers)
+
+    @staticmethod
+    def _id_shape(ident: str) -> str:
+        if ident.isdigit():
+            return f"a sequential number ({len(ident)} digits)"
+        return f"a {len(ident)}-character token"
+
+    @staticmethod
+    def _guessable_id(ident: str) -> str | None:
+        if ident.isdigit():
+            return "a short sequential number" if len(ident) <= 7 else "a number (can be enumerated)"
+        if re.fullmatch(r"[0-9a-f]+", ident, re.I) and len(ident) < 16:
+            return "a short hex string"
+        if len(ident) < 10 and not re.search(r"[-_]", ident):
+            return "a short identifier"
+        return None

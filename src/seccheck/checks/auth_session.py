@@ -253,6 +253,14 @@ async def attempt_login(
     )
     if not await rc.gate.authorize(intent):
         return Session(cred, ok=False, detail="login request not permitted by the do-no-harm gate")
+    return await send_prepared(rc, check_id, cred, p, label=label)
+
+
+async def send_prepared(rc: Any, check_id: str, cred: Credential, p: PreparedLogin, *, label: str = "login") -> Session:
+    """Send an already-gated prepared login and read the outcome. The caller holds the permit.
+
+    Burst checks (C2.1, C2.13) gate one permit for several attempts to the same URL and call this in a loop.
+    """
     try:
         resp = await send_login(rc, check_id, p)
     except OutOfScopeError:
