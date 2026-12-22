@@ -16,7 +16,15 @@ import pytest
 
 from seccheck.checks.applicability import Feature
 from seccheck.checks.base import NotApplicableError
-from seccheck.checks.injection import SQL_ERRORS, InjectionModule, injectable_targets
+from seccheck.checks.injection import (
+    CMD_PAYLOADS,
+    SQL_ERRORS,
+    SSTI_PAYLOADS,
+    _EVAL_EXPR,
+    _EVAL_PRODUCT,
+    InjectionModule,
+    injectable_targets,
+)
 from seccheck.recon.sitemap import Endpoint, Form, FormField, SiteMap
 from seccheck.safety import HarmGate, NoApprover
 from seccheck.safety.net import make_http_client
@@ -130,6 +138,69 @@ def test_c5_2_marker_runs_no_script(ctx_factory):
                         for v in sent), sent
 
 
+# -- C5.3 command injection / SSTI ------------------------------------------------------------
+
+
+def eval_shop(evaluates: set[str]):
+    """Returns the arithmetic product (expression gone) for payloads it 'evaluates'; echoes the rest."""
+    def handle(request: httpx.Request) -> httpx.Response:
+        val = request.url.params.get("q", "")
+        shown = _EVAL_PRODUCT if val in evaluates else val
+        return httpx.Response(200, text=f"<html><body>{shown}</body></html>",
+                              headers={"content-type": "text/html"})  # fmt: skip
+
+    return handle
+
+
+def test_c5_3_flags_ssti(ctx_factory):
+    out, _, _, _ = drive(ctx_factory, eval_shop(set(SSTI_PAYLOADS)), search_map(), "C5.3")
+    assert len(out) == 1 and "server-side template injection" in out[0].title
+    assert out[0].severity.value == "critical" and {"ssti", "command_injection"} <= set(out[0].tags)
+
+
+def test_c5_3_flags_command_injection(ctx_factory):
+    out, _, _, _ = drive(ctx_factory, eval_shop(set(CMD_PAYLOADS)), search_map(), "C5.3")
+    assert len(out) == 1 and "command injection" in out[0].title
+    assert out[0].severity.value == "critical" and "command_injection" in out[0].tags
+
+
+def test_c5_3_quiet_when_expression_is_only_echoed(ctx_factory):
+    out, _, _, _ = drive(ctx_factory, eval_shop(set()), search_map(), "C5.3")
+    assert out == [], "reflecting the expression (product absent) is not evaluation"
+
+
+def test_c5_3_payloads_are_arithmetic_only(ctx_factory):
+    _, _, _, seen = drive(ctx_factory, eval_shop(set()), search_map(), "C5.3")
+    sent = [r.url.params.get("q", "") for r in seen]
+    assert sent and all(_EVAL_EXPR in v for v in sent), sent  # every payload is the arithmetic, nothing else
+    banned = ("cat ", "/etc/", "curl", "wget", "rm ", "nc ", "http://", "passwd")
+    assert not any(b in v.lower() for v in sent for b in banned), sent
+
+
+# -- C5.5 path traversal ----------------------------------------------------------------------
+
+
+def file_shop(*, vulnerable: bool):
+    def handle(request: httpx.Request) -> httpx.Response:
+        val = request.url.params.get("q", "")
+        if vulnerable and "etc/passwd" in val:
+            return httpx.Response(200, text="root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin\n")
+        return httpx.Response(200, text="file not found")
+
+    return handle
+
+
+def test_c5_5_flags_traversal(ctx_factory):
+    out, _, _, _ = drive(ctx_factory, file_shop(vulnerable=True), search_map(), "C5.5")
+    assert len(out) == 1 and "path traversal" in out[0].title
+    assert out[0].severity.value == "high" and {"path_traversal", "lfi"} <= set(out[0].tags)
+
+
+def test_c5_5_quiet_when_path_is_confined(ctx_factory):
+    out, _, _, _ = drive(ctx_factory, file_shop(vulnerable=False), search_map(), "C5.5")
+    assert out == []
+
+
 # -- targets and applicability ----------------------------------------------------------------
 
 
@@ -190,6 +261,9 @@ def test_juice_shop_search_injection(ctx_factory):
     res = run(orch.run(sm))
     assert any(f.check_id == "C5.1" for f in res.findings), res.outcome("C5.1").reason
     assert res.outcome("C5.2").status.value == "ran" and not any(f.check_id == "C5.2" for f in res.findings)
+    # C5.3 and C5.5 ran against the search parameter and (correctly) found nothing there: no false positives.
+    for cid in ("C5.3", "C5.5"):
+        assert res.outcome(cid).status.value == "ran" and not any(f.check_id == cid for f in res.findings)
     # Every request the module sent was a GET (nothing written, no gate permit needed).
     reqs = ctx.audit.events(ctx.run_id, kind="request")
     assert reqs and all(e["method"] == "GET" for e in reqs), [e["method"] for e in reqs]

@@ -15,6 +15,16 @@ mishandles input, no more.
   ``<token>``, not an event handler), so it is a reflection probe, not an
   attack. Stored XSS is out of scope here (it would show to real users; C5.2 is
   ⚠️ limited, stored is staging-only, future work).
+* **C5.3 Command injection / SSTI** - an arithmetic expression whose product is
+  distinctive is put in a parameter; a finding is raised only if that product
+  appears in the response while the expression itself does not, i.e. the server
+  evaluated it as a template (``{{a*b}}``) or as shell arithmetic
+  (``$((a*b))``). Only arithmetic and ``echo`` are used: nothing reads a file,
+  reaches the network or changes state, so it proves evaluation, not control.
+* **C5.5 Path traversal / LFI** - a traversal to a world-readable system file
+  (``/etc/passwd`` or ``win.ini``) is put in a parameter; a finding is raised
+  only if that file's signature comes back. The file is only read, never
+  written, and no application file is pulled out.
 
 Targets are the injectable **GET** parameters recon found: query parameters of
 GET endpoints and the fields of GET forms, minus anything whose URL names a
@@ -51,6 +61,22 @@ SQL_ERRORS = re.compile(
     r"quoted string not properly terminated|Warning: pg_|SQL command not properly ended",
     re.I,
 )
+
+# C5.3: two distinctive four-digit primes. Their product is unlikely to appear in a page by chance, so
+# "product present, expression absent" means the server evaluated the expression rather than echoing it.
+_EVAL_A, _EVAL_B = 1289, 1699
+_EVAL_EXPR = f"{_EVAL_A}*{_EVAL_B}"
+_EVAL_PRODUCT = str(_EVAL_A * _EVAL_B)  # "2190011"
+# Template-engine expressions (SSTI). Only arithmetic; no object/attribute access.
+SSTI_PAYLOADS = (f"{{{{{_EVAL_EXPR}}}}}", f"${{{_EVAL_EXPR}}}", f"#{{{_EVAL_EXPR}}}", f"<%= {_EVAL_EXPR} %>")
+# Shell command injection, via arithmetic/echo only (harmless): nothing reads a file or reaches the network.
+CMD_PAYLOADS = (f";echo $(({_EVAL_EXPR}))", f"| echo $(({_EVAL_EXPR}))", f"$(echo $(({_EVAL_EXPR})))",
+                f"& set /a {_EVAL_EXPR}")  # fmt: skip
+
+# C5.5: traverse to a world-readable system file; detect its signature, never application source.
+TRAVERSAL_PAYLOADS = ("../../../../../../../../etc/passwd", "....//....//....//....//etc/passwd",
+                      "/etc/passwd", "..\\..\\..\\..\\..\\..\\windows\\win.ini")  # fmt: skip
+TRAVERSAL_SIG = re.compile(r"root:[^:\r\n]*:0:0:|\[fonts\]|for 16-bit app support", re.I)
 
 
 def _set_query_param(url: str, name: str, value: str) -> str:
@@ -112,7 +138,11 @@ def injectable_targets(rc: RunContext) -> list[Target]:
 
 
 class InjectionModule(CheckModule):
-    check_ids = ("C5.1", "C5.2")
+    check_ids = ("C5.1", "C5.2", "C5.3", "C5.5")
+
+    def _probe_for(self, check_id: str):  # noqa: ANN202
+        return {"C5.1": self._sqli, "C5.2": self._xss, "C5.3": self._eval_injection,
+                "C5.5": self._traversal}[check_id]  # fmt: skip
 
     async def run(self, check_id: str, rc: RunContext) -> list[FindingDraft]:
         targets = injectable_targets(rc)
@@ -120,7 +150,7 @@ class InjectionModule(CheckModule):
             raise NotApplicableError("recon found no injectable GET parameter (query string or GET form) to probe")
         rc.note(check_id, f"probed {min(len(targets), MAX_TARGETS)} GET location(s) with marker payloads only")
         out: list[FindingDraft] = []
-        probe = self._sqli if check_id == "C5.1" else self._xss
+        probe = self._probe_for(check_id)
         for t in targets[:MAX_TARGETS]:
             for name in t.params:
                 out += await probe(rc, check_id, t, name)
@@ -130,7 +160,7 @@ class InjectionModule(CheckModule):
         if not finding.url or not (loc := _finding_param(finding)):
             return None
         t = Target(finding.url, (loc,), "endpoint")
-        probe = self._sqli if check_id == "C5.1" else self._xss
+        probe = self._probe_for(check_id)
         again = [d for d in await probe(rc, check_id, t, loc) if d.title == finding.title]
         if again:
             return VerifyResult(True, tuple(e for d in again for e in d.evidence_ids), "probed again: still present")
@@ -192,6 +222,77 @@ class InjectionModule(CheckModule):
             reproduction=(f"GET {t.with_param(name, '<marker>')}", "The marker comes back with its angle brackets "
                           "intact in the HTML."),
             evidence_ids=(ev,), tags=("xss", "reflected_xss", f"param:{name}"),
+        )  # fmt: skip
+
+    # -- C5.3 command injection / SSTI (arithmetic evaluation) ------------------------------
+
+    async def _eval_injection(self, rc: RunContext, check_id: str, t: Target, name: str) -> list[FindingDraft]:
+        for kind, payloads in (("ssti", SSTI_PAYLOADS), ("command", CMD_PAYLOADS)):
+            for payload in payloads:
+                r = await fetch(rc, check_id, t.with_param(name, payload))
+                if r is None:
+                    continue
+                # Evaluated, not echoed: the product is in the response but the expression that made it is not.
+                if _EVAL_PRODUCT in r.text and _EVAL_EXPR not in r.text:
+                    ev = record(rc, check_id, r, f"{kind} eval {name}")
+                    return [self._eval_finding(rc, t, name, kind, ev)]
+        return []
+
+    def _eval_finding(self, rc: RunContext, t: Target, name: str, kind: str, ev: str) -> FindingDraft:
+        label = f"{urlsplit(t.url).path} ({name})"
+        if kind == "ssti":
+            title = f"Template expression evaluated from a parameter (server-side template injection): {label}"
+            desc = (f"An arithmetic template expression in the '{name}' parameter was evaluated by the server: its "
+                    f"product ({_EVAL_PRODUCT}) came back while the expression did not. Template injection commonly "
+                    "leads to remote code execution. Only arithmetic was sent; nothing else was done.")
+            impact = ("Server-side template injection usually means an attacker can run code on the server, a full "
+                      "compromise of the site and its data.")
+            rec = ("Never render user input as a template. Pass it as data to a sandboxed template, and keep logic "
+                   "out of templates.")
+            tags = ("ssti", "command_injection", f"param:{name}")
+        else:
+            title = f"Shell arithmetic evaluated from a parameter (command injection): {label}"
+            desc = (f"A shell arithmetic expression in the '{name}' parameter was evaluated by the server: its "
+                    f"product ({_EVAL_PRODUCT}) came back while the expression did not, so input reaches a shell. "
+                    "Only arithmetic/echo was sent; no file was read and nothing was changed.")
+            impact = ("Command injection lets an attacker run operating-system commands on the server: full control "
+                      "of the host, its files and its network.")
+            rec = ("Don't pass user input to a shell. Use APIs that take an argument list, validate strictly against "
+                   "an allow-list, and run with least privilege.")
+            tags = ("command_injection", f"param:{name}")
+        return FindingDraft(
+            title=title, severity=Severity.CRITICAL, url=t.url, description=desc, business_impact=impact,
+            recommendation=rec, evidence_ids=(ev,), tags=tags,
+            reproduction=(f"GET {t.with_param(name, '<arithmetic expression>')}",
+                          f"The response contains {_EVAL_PRODUCT}, the evaluated product, not the expression."),
+        )  # fmt: skip
+
+    # -- C5.5 path traversal / local file inclusion -----------------------------------------
+
+    async def _traversal(self, rc: RunContext, check_id: str, t: Target, name: str) -> list[FindingDraft]:
+        for payload in TRAVERSAL_PAYLOADS:
+            r = await fetch(rc, check_id, t.with_param(name, payload))
+            if r is None:
+                continue
+            if (m := TRAVERSAL_SIG.search(r.text)) is not None:
+                ev = record(rc, check_id, r, f"traversal {name}")
+                return [self._traversal_finding(rc, t, name, m.group(0), ev)]
+        return []
+
+    def _traversal_finding(self, rc: RunContext, t: Target, name: str, signature: str, ev: str) -> FindingDraft:
+        label = f"{urlsplit(t.url).path} ({name})"
+        return FindingDraft(
+            title=f"Parameter reads a file outside the web root (path traversal): {label}",
+            severity=Severity.HIGH, url=t.url,
+            description=f"A traversal path in the '{name}' parameter returned the contents of a system file "
+                        f"(signature \"{signature.strip()[:40]}\"). The server joins the parameter onto a file path "
+                        "without confining it. Only a world-readable system file was read.",
+            business_impact="Path traversal exposes configuration, source and secrets on disk, and can escalate to "
+                            "code execution where the included file is interpreted.",
+            recommendation="Resolve the requested path and confirm it stays within the intended directory; prefer "
+                           "an id-to-file lookup over taking a path from the client.",
+            reproduction=(f"GET {t.with_param(name, '../../../etc/passwd')}", "A system file comes back."),
+            evidence_ids=(ev,), tags=("path_traversal", "lfi", f"param:{name}"),
         )  # fmt: skip
 
 
