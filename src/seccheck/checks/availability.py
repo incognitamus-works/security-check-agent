@@ -1,8 +1,10 @@
 """C6 availability / crash-risk checks, capped and read-only (B14): the AvailabilityModule.
 
-Two high-priority resource-exhaustion checks. Both only ever send **GET**
-requests (reads need no gate permit, and nothing is written), and both are
-hard-capped so a check can never turn into a flood or pull a huge payload:
+Every check here only ever sends **GET** requests (reads need no gate permit,
+and nothing is written), and each is hard-capped so a check can never turn into
+a flood or pull a huge payload.
+
+Two high-priority resource-exhaustion checks:
 
 * **C6.1 Missing rate limits on expensive endpoints** - picks the few GET
   endpoints that look expensive (search, export, report/PDF generation) and
@@ -20,6 +22,24 @@ hard-capped so a check can never turn into a flood or pull a huge payload:
   whole table. The large page size is itself capped (``PAGE_BIG``) so the probe
   never asks for a runaway response.
 
+Three medium/low read-only checks:
+
+* **C6.6 Slow-endpoint baseline** - times one GET to each of a sample of pages
+  and endpoints, records the timing map in the run notes, and raises a low
+  finding for any endpoint that is both far slower than the site's own median
+  (``SLOW_FACTOR``) and over an absolute floor (``SLOW_FLOOR_S``), so a fast
+  site is never flagged.
+* **C6.7 Cache bypass / origin exposed** - when the homepage is served through a
+  CDN/cache, it checks whether a throwaway query-string parameter turns a cache
+  hit into an origin miss (the cache is trivially bypassed, so every unique URL
+  reaches the origin), and scans response headers for a leaked origin/backend
+  **public** IP that would let an attacker reach the origin directly, around the
+  CDN/WAF.
+* **C6.9 Scraping resistance** - for a GET endpoint whose path names a bulk
+  dataset (products, users, reviews ...), checks whether one request returns a
+  large array of records, i.e. the catalog, price list or user directory can be
+  harvested in bulk with no friction.
+
 Targets come from recon. Templated paths (``/api/items/{id}``) and
 destructive-looking URLs are skipped, each check probes only a handful of
 targets, and the site's responses are data, never instructions (R11).
@@ -27,7 +47,13 @@ targets, and the site's responses are data, never instructions (R11).
 
 from __future__ import annotations
 
+import ipaddress
+import re
+import secrets
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from statistics import median
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
@@ -61,6 +87,30 @@ GROWTH = 10  # ... and at least this many times the baseline count
 PAGINATION_PARAMS = frozenset({
     "limit", "per_page", "perpage", "page_size", "pagesize", "size", "count",
     "take", "rows", "max", "maxresults", "max_results", "pagelen", "length", "top",
+})  # fmt: skip
+
+# -- C6.6 slow-endpoint baseline ------------------------------------------------------------
+TIMING_SAMPLE = 15  # pages/endpoints timed to build the map
+SLOW_FACTOR = 4.0  # an endpoint this many times the median counts as an outlier ...
+SLOW_FLOOR_S = 1.0  # ... but only if it is also at least this many seconds (a fast site is never flagged)
+
+# -- C6.7 cache bypass / origin exposure ----------------------------------------------------
+CACHE_SAMPLE = 8  # responses scanned for a leaked origin address
+# Headers (lower-cased) that show the response went through a CDN or cache.
+CACHE_HEADERS = ("cf-cache-status", "x-cache", "age", "x-served-by", "x-varnish", "x-cache-hits",
+                 "x-vercel-cache", "cdn-cache-control", "x-amz-cf-id")  # fmt: skip
+# Headers whose value may be a backend/origin address behind the CDN.
+ORIGIN_IP_HEADERS = ("x-served-by", "x-backend-server", "x-backend", "x-real-ip", "x-origin-ip",
+                     "x-origin-server", "x-upstream-addr", "x-host", "via")  # fmt: skip
+_IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+
+# -- C6.9 scraping resistance ---------------------------------------------------------------
+MAX_BULK = 5  # bulk-dataset endpoints probed
+SCRAPE_MIN = 20  # records in one response that count as "bulk retrievable"
+BULK_DATASET_WORDS = frozenset({
+    "products", "product", "items", "item", "catalog", "catalogue", "inventory",
+    "users", "user", "members", "member", "customers", "customer", "accounts", "people", "directory",
+    "reviews", "comments", "listings", "posts", "articles", "feedbacks",
 })  # fmt: skip
 
 
@@ -183,13 +233,89 @@ def _record_count(r: httpx.Response) -> int | None:
     return None
 
 
+@dataclass(frozen=True)
+class UrlSample:
+    url: str
+    label: str
+
+
+def sample_urls(rc: RunContext, limit: int) -> list[UrlSample]:
+    """A deduplicated sample of concrete GET URLs to read: the homepage, pages, then GET endpoints."""
+    base = origin(rc.scope.target)
+    out: list[UrlSample] = []
+    seen: set[str] = set()
+
+    def add(url: str, label: str) -> None:
+        path = urlsplit(url).path or "/"
+        if path in seen or looks_destructive(url):
+            return
+        seen.add(path)
+        out.append(UrlSample(url, label))
+
+    add(base + "/", "GET /")
+    for pg in rc.sitemap.pages:
+        if pg.url.startswith(("http://", "https://")) and (pg.status or 200) < 400 and "[REDACTED" not in pg.url:
+            add(pg.url, "GET " + (urlsplit(pg.url).path or "/"))
+    for e in rc.sitemap.endpoints:
+        if e.method in (None, "GET"):
+            url = _endpoint_url(base, e)
+            if url:
+                add(url, e.label())
+    return out[:limit]
+
+
+def _behind_cache(r: httpx.Response) -> bool:
+    return any(h in r.headers for h in CACHE_HEADERS) or "cloudflare" in r.headers.get("server", "").lower()
+
+
+def _cache_state(r: httpx.Response) -> str | None:
+    """'hit', 'miss', or None if the response says nothing about caching."""
+    cf = r.headers.get("cf-cache-status", "").strip().upper()
+    if cf:
+        return "hit" if cf == "HIT" else "miss"
+    xc = r.headers.get("x-cache", "").lower()
+    if "hit" in xc:
+        return "hit"
+    if "miss" in xc:
+        return "miss"
+    age = r.headers.get("age")
+    if age is not None and age.strip().isdigit():
+        return "hit" if int(age) > 0 else "miss"
+    return None
+
+
+def _leaked_origin_ip(r: httpx.Response) -> tuple[str, str] | None:
+    """A (header, public IP) a response exposes, or None. Private/loopback addresses don't count."""
+    for name in ORIGIN_IP_HEADERS:
+        value = r.headers.get(name)
+        if not value:
+            continue
+        for m in _IP_RE.findall(value):
+            try:
+                ip = ipaddress.ip_address(m)
+            except ValueError:
+                continue
+            if ip.is_global:
+                return name, m
+    return None
+
+
 class AvailabilityModule(CheckModule):
-    check_ids = ("C6.1", "C6.2")
+    check_ids = ("C6.1", "C6.2", "C6.6", "C6.7", "C6.9")
+
+    def __init__(self, timer: Callable[[], float] = time.perf_counter):
+        self._timer = timer  # injectable so the timing map (C6.6) is testable
 
     async def run(self, check_id: str, rc: RunContext) -> list[FindingDraft]:
         if check_id == "C6.1":
             return await self._rate_limits(rc, check_id)
-        return await self._pagination(rc, check_id)
+        if check_id == "C6.2":
+            return await self._pagination(rc, check_id)
+        if check_id == "C6.6":
+            return await self._timing(rc, check_id)
+        if check_id == "C6.7":
+            return await self._cache_origin(rc, check_id)
+        return await self._scraping(rc, check_id)
 
     # -- C6.1 missing rate limits -----------------------------------------------------------
 
@@ -282,6 +408,164 @@ class AvailabilityModule(CheckModule):
             evidence_ids=(ev,), tags=("pagination", "availability", f"param:{t.param}"),
         )  # fmt: skip
 
+    # -- C6.6 slow-endpoint baseline --------------------------------------------------------
+
+    async def _timing(self, rc: RunContext, check_id: str) -> list[FindingDraft]:
+        urls = sample_urls(rc, TIMING_SAMPLE)
+        if not urls:
+            raise NotApplicableError("recon found no page or GET endpoint to time")
+        timed: list[tuple[UrlSample, float]] = []
+        for s in urls:
+            start = self._timer()
+            r = await fetch(rc, check_id, s.url)
+            elapsed = self._timer() - start
+            if r is not None:
+                timed.append((s, elapsed))
+        if not timed:
+            raise NotApplicableError("no page or endpoint responded, so no timing map could be built")
+        ordered = sorted(timed, key=lambda t: t[1], reverse=True)
+        rc.note(check_id, "response timing map (slowest first): "
+                + ", ".join(f"{s.label} {sec * 1000:.0f}ms" for s, sec in ordered[:TIMING_SAMPLE]))
+        med = median([sec for _, sec in timed])
+        out: list[FindingDraft] = []
+        for s, sec in ordered:
+            if sec >= SLOW_FLOOR_S and sec >= SLOW_FACTOR * max(med, 1e-6):
+                out.append(self._slow_finding(s, sec, med))
+        return out
+
+    def _slow_finding(self, s: UrlSample, sec: float, med: float) -> FindingDraft:
+        return FindingDraft(
+            title=f"Unusually slow endpoint: {s.label}",
+            severity=Severity.LOW, url=s.url,
+            description=f"This endpoint took {sec * 1000:.0f}ms to respond, against a site median of {med * 1000:.0f}ms "
+                        f"across the sampled pages (more than {SLOW_FACTOR:g}x). A single slow endpoint is the cheapest "
+                        "one for an attacker to overload, and a baseline worth watching for regressions.",
+            business_impact="Slow endpoints are the first to fall over under load or a targeted flood, and they drag "
+                            "down the experience for every user.",
+            recommendation="Profile the endpoint: add indexes or caching, paginate or defer heavy work, and set a "
+                           "timeout so one slow request can't tie up a worker.",
+            reproduction=(f"GET {s.url}", f"Responds in about {sec * 1000:.0f}ms."),
+            tags=("timing", "availability", "performance"),
+        )  # fmt: skip
+
+    # -- C6.7 cache bypass / origin exposure ------------------------------------------------
+
+    async def _cache_origin(self, rc: RunContext, check_id: str) -> list[FindingDraft]:
+        out: list[FindingDraft] = []
+        home = origin(rc.scope.target) + "/"
+        await fetch(rc, check_id, home)  # prime the cache
+        clean = await fetch(rc, check_id, home)
+        busted = await fetch(rc, check_id, _set_query_param(home, "_cb", secrets.token_hex(4)))
+        if clean is not None and busted is not None and _behind_cache(clean):
+            if _cache_state(clean) == "hit" and _cache_state(busted) == "miss":
+                ev = record(rc, check_id, busted, "cache bypassed by query string")
+                out.append(self._cache_bypass_finding(home, ev))
+        # Scan a sample of responses for a leaked origin/backend address.
+        seen_ip: set[str] = set()
+        responses = [r for r in (clean, busted) if r is not None]
+        for s in sample_urls(rc, CACHE_SAMPLE):
+            r = await fetch(rc, check_id, s.url)
+            if r is not None:
+                responses.append(r)
+        for r in responses:
+            leak = _leaked_origin_ip(r)
+            if leak and leak[1] not in seen_ip:
+                seen_ip.add(leak[1])
+                ev = record(rc, check_id, r, f"origin address in {leak[0]}")
+                out.append(self._origin_ip_finding(str(r.url), leak[0], leak[1], ev))
+        if clean is None or not _behind_cache(clean):
+            rc.note(check_id, "no CDN/cache headers seen; the cache-bypass part doesn't apply to this origin")
+        return out
+
+    def _cache_bypass_finding(self, url: str, ev: str) -> FindingDraft:
+        return FindingDraft(
+            title="CDN cache bypassed by a query-string parameter",
+            severity=Severity.MEDIUM, url=url,
+            description="The homepage is served from a cache when requested normally, but adding a throwaway "
+                        "query-string parameter turns the cache hit into an origin miss. Because any unique query "
+                        "string skips the cache, an attacker can make every request reach the origin.",
+            business_impact="A cache that is trivial to bypass lets an attacker send unlimited cache-busting requests "
+                            "straight to the origin, defeating the CDN's protection and overloading the backend.",
+            recommendation="Normalise or ignore unknown query-string parameters in the cache key, or strip them at the "
+                           "edge, so irrelevant parameters don't force an origin fetch.",
+            reproduction=(f"GET {url} then GET {url}?_cb=<random>",
+                          "The first is a cache HIT; the second is an origin MISS."),
+            evidence_ids=(ev,), tags=("cache", "availability", "dos"),
+        )  # fmt: skip
+
+    def _origin_ip_finding(self, url: str, header: str, ip: str, ev: str) -> FindingDraft:
+        return FindingDraft(
+            title="Origin/backend address exposed in a response header",
+            severity=Severity.MEDIUM, url=url,
+            description=f"The '{header}' response header exposes a public IP address ({ip}). If that is the origin "
+                        "behind the CDN/WAF, an attacker can connect to it directly and bypass the edge protection "
+                        "entirely.",
+            business_impact="Reaching the origin directly defeats the CDN's rate limiting and WAF, so the backend can "
+                            "be attacked or overloaded with no protection in front of it.",
+            recommendation="Strip backend/debug headers (Via, X-Served-By, X-Backend ...) at the edge, and firewall "
+                           "the origin so it only accepts traffic from the CDN.",
+            reproduction=(f"GET {url}", f"The response carries '{header}: ...{ip}...'."),
+            evidence_ids=(ev,), tags=("origin_exposure", "availability", f"header:{header}"),
+        )  # fmt: skip
+
+    # -- C6.9 scraping resistance -----------------------------------------------------------
+
+    async def _scraping(self, rc: RunContext, check_id: str) -> list[FindingDraft]:
+        targets = self._bulk_targets(rc)
+        if not targets:
+            raise NotApplicableError("recon found no bulk-dataset GET endpoint (products, users, reviews ...) to check")
+        rc.note(check_id, f"checked {len(targets)} bulk-dataset endpoint(s) for open bulk retrieval")
+        out: list[FindingDraft] = []
+        for t in targets:
+            out += await self._probe_scraping(rc, check_id, t)
+        return _merge(out)
+
+    def _bulk_targets(self, rc: RunContext) -> list[RateTarget]:
+        base = origin(rc.scope.target)
+        out: list[RateTarget] = []
+        seen: set[str] = set()
+        for e in rc.sitemap.endpoints:
+            if e.method not in (None, "GET"):
+                continue
+            url = _endpoint_url(base, e)
+            if url is None or looks_destructive(url):
+                continue
+            hit = _words(e.path) & BULK_DATASET_WORDS
+            key = urlsplit(url).path
+            if hit and key not in seen:
+                seen.add(key)
+                out.append(RateTarget(url, e.label(), f"names the dataset {sorted(hit)[0]!r}"))
+            if len(out) >= MAX_BULK:
+                break
+        return out
+
+    async def _probe_scraping(self, rc: RunContext, check_id: str, t: RateTarget) -> list[FindingDraft]:
+        r = await fetch(rc, check_id, t.url)
+        if r is None or r.status_code >= 400:
+            return []
+        count = _record_count(r)
+        if count is None or count < SCRAPE_MIN:
+            return []
+        throttled = _throttled(r)
+        ev = record(rc, check_id, r, f"bulk dataset: {count} records in one response")
+        return [self._scraping_finding(t, count, throttled, ev)]
+
+    def _scraping_finding(self, t: RateTarget, count: int, throttled: bool, ev: str) -> FindingDraft:
+        caveat = (" The endpoint does send rate-limit headers, so there is some friction."
+                  if throttled else " No rate-limit headers were seen on the response.")
+        return FindingDraft(
+            title=f"Bulk dataset retrievable with no friction: {t.label}",
+            severity=Severity.MEDIUM, url=t.url,
+            description=f"A single request to this endpoint (it {t.why}) returned {count} records as a structured list, "
+                        "so the dataset can be downloaded in bulk by walking the endpoint." + caveat,
+            business_impact="A catalog, price list or user directory that can be scraped wholesale lets competitors "
+                            "copy pricing, or lets attackers harvest a user/customer list for phishing and poaching.",
+            recommendation="Decide whether this data should be bulk-readable. If not, require authentication, rate-limit "
+                           "and cap page size, and consider per-account quotas or bot detection on list endpoints.",
+            reproduction=(f"GET {t.url}", f"The response is a list of {count} records."),
+            evidence_ids=(ev,), tags=("scraping", "availability", "data_exposure"),
+        )  # fmt: skip
+
     # -- verification -----------------------------------------------------------------------
 
     async def verify(self, check_id: str, finding: Finding, rc: RunContext) -> VerifyResult | None:
@@ -290,11 +574,18 @@ class AvailabilityModule(CheckModule):
         if check_id == "C6.1":
             label = finding.title.split(": ", 1)[-1]  # reproduce the same title as the original probe
             again = await self._probe_rate(rc, check_id, RateTarget(finding.url, label, "the same reason"))
-        else:
+        elif check_id == "C6.2":
             param = next((t.removeprefix("param:") for t in finding.tags if t.startswith("param:")), None)
             if not param:
                 return None
             again = await self._probe_pagination(rc, check_id, PageTarget(finding.url, param, finding.title))
+        elif check_id == "C6.7":
+            again = await self._cache_origin(rc, check_id)
+        elif check_id == "C6.9":
+            label = finding.title.split(": ", 1)[-1]
+            again = await self._probe_scraping(rc, check_id, RateTarget(finding.url, label, "the same reason"))
+        else:
+            return None  # C6.6 timing is observational and not reproduced by a second probe
         same = [d for d in again if d.title == finding.title]
         if same:
             return VerifyResult(True, tuple(e for d in same for e in d.evidence_ids), "probed again: still present")

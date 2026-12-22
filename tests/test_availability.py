@@ -19,25 +19,29 @@ from seccheck.checks.availability import (
     MAX_EXPENSIVE,
     PAGE_BIG,
     RATE_PROBES,
+    SCRAPE_MIN,
     UNCAPPED_MIN,
     AvailabilityModule,
     expensive_targets,
     paginated_targets,
+    sample_urls,
 )
 from seccheck.checks.base import NotApplicableError
-from seccheck.recon.sitemap import Endpoint, Form, FormField, SiteMap
+from seccheck.recon.sitemap import Endpoint, Form, FormField, Page, SiteMap
 from seccheck.safety import HarmGate, NoApprover
 from seccheck.safety.net import make_http_client
 from tests.conftest import make_scope
 from tests.test_orchestrator import run, site_map
 
 
-def drive(ctx_factory, site, sm, check):
+def drive(ctx_factory, site, sm, check, *, timer=None):
     seen: list[httpx.Request] = []
 
     def wrapped(request: httpx.Request) -> httpx.Response:
         seen.append(request)
         return site(request)
+
+    module = AvailabilityModule(timer) if timer is not None else AvailabilityModule()
 
     async def go():
         ctx = ctx_factory(make_scope())
@@ -46,9 +50,18 @@ def drive(ctx_factory, site, sm, check):
                                  gate=HarmGate(ctx, NoApprover()),
                                  evidence=SimpleNamespace(record_http=lambda *a, **k: "ev"), scratch={},
                                  notes={}, note=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
-            return await AvailabilityModule().run(check, rc), ctx, rc, seen
+            return await module.run(check, rc), ctx, rc, seen
 
     return run(go())
+
+
+def scripted_timer(durations):
+    """A timer whose consecutive (start, end) call pairs yield each duration in turn."""
+    ticks = []
+    for d in durations:
+        ticks += [0.0, d]
+    it = iter(ticks)
+    return lambda: next(it)
 
 
 # -- maps -------------------------------------------------------------------------------------
@@ -234,6 +247,176 @@ def test_paginated_targets_finds_page_params(ctx_factory):
     rc = SimpleNamespace(scope=make_scope(), sitemap=paginated_map(param="page_size"))
     targets = paginated_targets(rc)
     assert len(targets) == 1 and targets[0].param == "page_size"
+
+
+# -- C6.6 slow-endpoint baseline --------------------------------------------------------------
+
+
+def timing_map(target: str = "https://shop.test") -> SiteMap:
+    sm = site_map(target, Feature.API)
+    for path in ("/a", "/b", "/slow"):
+        sm.pages.append(Page(url=target + path, status=200, title=path))
+    return sm
+
+
+def ok_site():
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="ok")
+
+    return handle
+
+
+def test_c6_6_flags_slow_endpoint(ctx_factory):
+    # fetch order: GET / , /a , /b , /slow  -> only /slow is over the floor and far above the median
+    timer = scripted_timer([0.01, 0.02, 0.01, 3.0])
+    out, _, rc, seen = drive(ctx_factory, ok_site(), timing_map(), "C6.6", timer=timer)
+    assert len(out) == 1 and out[0].title == "Unusually slow endpoint: GET /slow"
+    assert out[0].severity.value == "low"
+    assert any("timing map" in n for n in rc.notes.get("C6.6", []))
+    assert all(r.method == "GET" for r in seen)
+
+
+def test_c6_6_quiet_on_fast_site(ctx_factory):
+    timer = scripted_timer([0.01, 0.02, 0.01, 0.03])
+    out, _, rc, _ = drive(ctx_factory, ok_site(), timing_map(), "C6.6", timer=timer)
+    assert out == []  # nothing over the 1s floor
+    assert any("timing map" in n for n in rc.notes.get("C6.6", [])), "the map is recorded even with no outlier"
+
+
+def test_c6_6_slow_but_below_floor_not_flagged(ctx_factory):
+    # a 0.5s endpoint is 25x the median but under the 1s absolute floor, so it isn't flagged
+    timer = scripted_timer([0.01, 0.02, 0.01, 0.5])
+    out, _, _, _ = drive(ctx_factory, ok_site(), timing_map(), "C6.6", timer=timer)
+    assert out == []
+
+
+# -- C6.7 cache bypass / origin exposure ------------------------------------------------------
+
+
+def home_map(target: str = "https://shop.test") -> SiteMap:
+    return site_map(target)
+
+
+def cache_site(*, bypassable: bool):
+    def handle(request: httpx.Request) -> httpx.Response:
+        busting = "_cb" in request.url.params
+        status = "MISS" if (busting and bypassable) else "HIT"
+        return httpx.Response(200, text="home", headers={"cf-cache-status": status})
+
+    return handle
+
+
+def test_c6_7_flags_cache_bypass(ctx_factory):
+    out, _, _, seen = drive(ctx_factory, cache_site(bypassable=True), home_map(), "C6.7")
+    assert any(f.title == "CDN cache bypassed by a query-string parameter" for f in out)
+    assert all(r.method == "GET" for r in seen)
+
+
+def test_c6_7_quiet_when_cache_not_bypassable(ctx_factory):
+    out, _, _, _ = drive(ctx_factory, cache_site(bypassable=False), home_map(), "C6.7")
+    assert not any("cache bypassed" in f.title.lower() for f in out)
+
+
+def ip_site(ip: str):
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="home", headers={"x-served-by": f"cache-lax 1234, {ip}"})
+
+    return handle
+
+
+def test_c6_7_flags_leaked_public_origin_ip(ctx_factory):
+    out, _, _, _ = drive(ctx_factory, ip_site("93.184.216.34"), home_map(), "C6.7")
+    hits = [f for f in out if f.title == "Origin/backend address exposed in a response header"]
+    assert len(hits) == 1 and "93.184.216.34" in hits[0].description
+    assert "header:x-served-by" in hits[0].tags
+
+
+def test_c6_7_ignores_private_ip(ctx_factory):
+    out, _, _, _ = drive(ctx_factory, ip_site("10.0.0.5"), home_map(), "C6.7")
+    assert not any("Origin/backend" in f.title for f in out)
+
+
+def test_c6_7_notes_when_no_cache(ctx_factory):
+    out, _, rc, _ = drive(ctx_factory, ok_site(), home_map(), "C6.7")
+    assert out == []
+    assert any("no CDN/cache headers" in n for n in rc.notes.get("C6.7", []))
+
+
+# -- C6.9 scraping resistance -----------------------------------------------------------------
+
+
+def bulk_map(target: str = "https://shop.test", path: str = "/api/products") -> SiteMap:
+    sm = site_map(target, Feature.API)
+    sm.endpoints.append(Endpoint(method="GET", path=path, host="shop.test", api=True,
+                                 examples=[target + path]))  # fmt: skip
+    return sm
+
+
+def bulk_site(*, count: int, throttle: bool = False):
+    def handle(request: httpx.Request) -> httpx.Response:
+        headers = {"X-RateLimit-Remaining": "9"} if throttle else {}
+        return httpx.Response(200, json={"data": [{"id": i} for i in range(count)]}, headers=headers)
+
+    return handle
+
+
+def test_c6_9_flags_bulk_dataset(ctx_factory):
+    out, _, _, seen = drive(ctx_factory, bulk_site(count=50), bulk_map(), "C6.9")
+    assert len(out) == 1 and out[0].title.startswith("Bulk dataset retrievable with no friction")
+    assert "50 records" in out[0].description and "scraping" in out[0].tags
+    assert all(r.method == "GET" for r in seen)
+
+
+def test_c6_9_quiet_on_small_dataset(ctx_factory):
+    out, _, _, _ = drive(ctx_factory, bulk_site(count=SCRAPE_MIN - 1), bulk_map(), "C6.9")
+    assert out == []
+
+
+def test_c6_9_notes_friction_when_throttled(ctx_factory):
+    out, _, _, _ = drive(ctx_factory, bulk_site(count=50, throttle=True), bulk_map(), "C6.9")
+    assert len(out) == 1 and "some friction" in out[0].description
+
+
+def test_c6_9_recognises_user_directory(ctx_factory):
+    out, _, _, _ = drive(ctx_factory, bulk_site(count=30), bulk_map(path="/api/users"), "C6.9")
+    assert len(out) == 1
+
+
+def test_c6_9_not_applicable_without_dataset_endpoint(ctx_factory):
+    sm = site_map("https://shop.test", Feature.API)
+    sm.endpoints.append(Endpoint(method="GET", path="/api/profile", host="shop.test", api=True,
+                                 examples=["https://shop.test/api/profile"]))  # fmt: skip
+    with pytest.raises(NotApplicableError):
+        drive(ctx_factory, bulk_site(count=50), sm, "C6.9")
+
+
+def test_c6_9_verify_reproduces(ctx_factory):
+    out, _, _, _ = drive(ctx_factory, bulk_site(count=50), bulk_map(), "C6.9")
+    finding = out[0]
+
+    async def go():
+        ctx = ctx_factory(make_scope())
+        async with make_http_client(ctx, inner=httpx.MockTransport(bulk_site(count=50))) as client:
+            rc = SimpleNamespace(scope=ctx.scope, env={}, sitemap=bulk_map(), http=client,
+                                 gate=HarmGate(ctx, NoApprover()),
+                                 evidence=SimpleNamespace(record_http=lambda *a, **k: "ev"), scratch={},
+                                 notes={}, note=lambda *a: None)  # fmt: skip
+            f = SimpleNamespace(url=finding.url, title=finding.title, tags=finding.tags)
+            return await AvailabilityModule().verify("C6.9", f, rc)
+
+    res = run(go())
+    assert res is not None and res.reproduced
+
+
+# -- sampling ---------------------------------------------------------------------------------
+
+
+def test_sample_urls_homepage_first_and_deduped(ctx_factory):
+    rc = SimpleNamespace(scope=make_scope(), sitemap=timing_map())
+    urls = sample_urls(rc, 10)
+    assert urls[0].label == "GET /"
+    paths = [httpx.URL(u.url).path for u in urls]
+    assert len(paths) == len(set(paths)), "no path appears twice"
 
 
 # -- lab ---------------------------------------------------------------------------------------
