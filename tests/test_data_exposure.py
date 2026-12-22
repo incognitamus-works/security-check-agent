@@ -255,3 +255,63 @@ def test_c8_6_production_home_not_flagged_as_staging(ctx_factory):
     shop = seo_shop(home_noindex=False)
     out, _, _, _ = drive(ctx_factory, shop, seo_map(), "C8.6", scope_kw={"environment": "production"})
     assert not any("Staging" in f.title for f in out)
+
+
+# -- C8.8 account data export (export side only) ----------------------------------------------
+
+
+def export_account_map(path: str = "/account/export") -> SiteMap:
+    sm = site_map("https://shop.test", Feature.ACCOUNT_DELETION)
+    sm.endpoints.append(Endpoint(method="GET", path=path, host="shop.test", api=True,
+                                 examples=["https://shop.test" + path]))  # fmt: skip
+    return sm
+
+
+def export_account_shop(*, status=200, body=None):
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/rest/user/login" and request.method == "POST":
+            return httpx.Response(200, json={"authentication": {"token": "tok-abc", "umail": USER}})
+        if request.url.path == "/account/export":
+            if status >= 400:
+                return httpx.Response(status, json={"error": "nope"})
+            return httpx.Response(200, json=body)
+        return httpx.Response(404, json={})
+
+    return handle
+
+
+def test_c8_8_quiet_when_export_returns_data(ctx_factory):
+    shop = export_account_shop(body={"email": USER, "orders": [1, 2, 3], "address": "1 Test St"})
+    out, _, rc, _ = drive(ctx_factory, shop, export_account_map(), "C8.8")
+    assert out == []
+    assert any("returned the logged-in account's data" in n for n in rc.notes.get("C8.8", []))
+    assert any("deletion is not exercised" in n for n in rc.notes.get("C8.8", []))
+
+
+def test_c8_8_flags_broken_export(ctx_factory):
+    out, _, _, _ = drive(ctx_factory, export_account_shop(status=404), export_account_map(), "C8.8")
+    assert len(out) == 1 and out[0].title == "Account data export does not return the account's data"
+    assert out[0].severity.value == "low" and "account_export" in out[0].tags
+
+
+def test_c8_8_flags_empty_export(ctx_factory):
+    out, _, _, _ = drive(ctx_factory, export_account_shop(body={}), export_account_map(), "C8.8")
+    assert len(out) == 1 and out[0].title == "Account data export does not return the account's data"
+
+
+def test_c8_8_flags_oversharing_export(ctx_factory):
+    shop = export_account_shop(body={"email": USER, "passwordHash": "$2a$10$abcdefghijklmnop", "orders": [1]})
+    out, _, _, _ = drive(ctx_factory, shop, export_account_map(), "C8.8")
+    assert len(out) == 1 and out[0].title == "Account data export includes secret fields"
+    assert out[0].severity.value == "medium" and "secret_exposure" in out[0].tags
+    assert "$2a$" not in out[0].description
+
+
+def test_c8_8_not_applicable_without_export_endpoint(ctx_factory):
+    with pytest.raises(NotApplicableError):
+        drive(ctx_factory, export_account_shop(body={"email": USER}), api_map(), "C8.8")
+
+
+def test_c8_8_not_applicable_without_user_account(ctx_factory):
+    with pytest.raises(NotApplicableError):
+        drive(ctx_factory, export_account_shop(body={"email": USER}), export_account_map(), "C8.8", env={})

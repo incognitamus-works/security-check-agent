@@ -61,6 +61,7 @@ import httpx
 from seccheck.checks._common import fetch, origin, record
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.models.findings import Finding, Severity
+from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
 from seccheck.safety.harm import looks_destructive
 
 # -- C6.1 missing rate limits ---------------------------------------------------------------
@@ -103,6 +104,11 @@ CACHE_HEADERS = ("cf-cache-status", "x-cache", "age", "x-served-by", "x-varnish"
 ORIGIN_IP_HEADERS = ("x-served-by", "x-backend-server", "x-backend", "x-real-ip", "x-origin-ip",
                      "x-origin-server", "x-upstream-addr", "x-host", "via")  # fmt: skip
 _IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+
+# -- C6.3 large payloads (JSON nesting depth) -----------------------------------------------
+MAX_PAYLOAD_TARGETS = 3  # POST JSON endpoints probed
+SHALLOW_DEPTH = 2  # a tiny nested object, the baseline
+NEST_DEPTH = 600  # deep enough to exceed a typical safe parser limit, small enough in bytes to be harmless
 
 # -- C6.9 scraping resistance ---------------------------------------------------------------
 MAX_BULK = 5  # bulk-dataset endpoints probed
@@ -211,6 +217,14 @@ def paginated_targets(rc: RunContext) -> list[PageTarget]:
     return out
 
 
+def _nested(depth: int) -> dict:
+    """A JSON object nested ``depth`` levels deep. Tiny in bytes; it only exercises parser recursion."""
+    obj: dict = {}
+    for _ in range(depth):
+        obj = {"a": obj}
+    return obj
+
+
 def _throttled(r: httpx.Response) -> bool:
     if r.status_code == 429:
         return True
@@ -301,7 +315,7 @@ def _leaked_origin_ip(r: httpx.Response) -> tuple[str, str] | None:
 
 
 class AvailabilityModule(CheckModule):
-    check_ids = ("C6.1", "C6.2", "C6.6", "C6.7", "C6.9")
+    check_ids = ("C6.1", "C6.2", "C6.3", "C6.6", "C6.7", "C6.9")
 
     def __init__(self, timer: Callable[[], float] = time.perf_counter):
         self._timer = timer  # injectable so the timing map (C6.6) is testable
@@ -311,6 +325,8 @@ class AvailabilityModule(CheckModule):
             return await self._rate_limits(rc, check_id)
         if check_id == "C6.2":
             return await self._pagination(rc, check_id)
+        if check_id == "C6.3":
+            return await self._large_payloads(rc, check_id)
         if check_id == "C6.6":
             return await self._timing(rc, check_id)
         if check_id == "C6.7":
@@ -406,6 +422,76 @@ class AvailabilityModule(CheckModule):
             reproduction=(f"GET {_set_query_param(t.url, t.param, str(PAGE_BIG))}",
                           f"The response carries {n_big} records, close to the requested {PAGE_BIG}."),
             evidence_ids=(ev,), tags=("pagination", "availability", f"param:{t.param}"),
+        )  # fmt: skip
+
+    # -- C6.3 large payloads (JSON nesting depth) -------------------------------------------
+
+    def _payload_targets(self, rc: RunContext) -> list[tuple[str, str]]:
+        """Concrete POST endpoints that accept JSON."""
+        base = origin(rc.scope.target)
+        out: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for e in rc.sitemap.endpoints:
+            if e.method != "POST" or "{" in e.path:
+                continue
+            if not (e.api or any("json" in c.lower() for c in e.content_types)):
+                continue
+            url = base + e.path
+            if looks_destructive(url) or e.path in seen:
+                continue
+            seen.add(e.path)
+            out.append((url, e.label()))
+        return out[:MAX_PAYLOAD_TARGETS]
+
+    async def _large_payloads(self, rc: RunContext, check_id: str) -> list[FindingDraft]:
+        targets = self._payload_targets(rc)
+        if not targets:
+            raise NotApplicableError("recon found no POST JSON endpoint to test for a payload-size limit")
+        out: list[FindingDraft] = []
+        for url, label in targets:
+            out += await self._probe_payload(rc, check_id, url, label)
+        return _merge(out)
+
+    async def _probe_payload(self, rc: RunContext, check_id: str, url: str, label: str) -> list[FindingDraft]:
+        intent = ActionIntent(
+            check_id=check_id, method="POST", url=url,
+            what="Send a shallow and a deeply-nested JSON body to see whether the server bounds nesting depth",
+            risk="Posts two small JSON bodies to one endpoint; the deep one may make the parser error on that one "
+                 "request. Nothing is read, and the body is schema-invalid so it is not expected to create data.",
+            effects=frozenset({Effect.WRITE}), own_test_data=False, reversible=False, repeat=2,
+        )  # fmt: skip
+        if not await rc.gate.authorize(intent):
+            return []
+        shallow = await self._post_json(rc, check_id, url, _nested(SHALLOW_DEPTH))
+        deep = await self._post_json(rc, check_id, url, _nested(NEST_DEPTH))
+        if shallow is None or deep is None:
+            return []
+        # The parser choked on depth alone: a server error for the deep body but not for the shallow one.
+        if deep.status_code >= 500 and shallow.status_code < 500:
+            ev = record(rc, check_id, deep, f"deep JSON ({NEST_DEPTH} levels) errored {deep.status_code}")
+            return [self._payload_finding(url, label, deep.status_code, ev)]
+        return []
+
+    async def _post_json(self, rc: RunContext, check_id: str, url: str, body: object) -> httpx.Response | None:
+        try:
+            return await rc.http.request("POST", url, json=body, follow_redirects=False, extensions=tag(check_id))
+        except (OutOfScopeError, httpx.HTTPError):
+            return None
+
+    def _payload_finding(self, url: str, label: str, status: int, ev: str) -> FindingDraft:
+        return FindingDraft(
+            title=f"No limit on JSON nesting depth (resource exhaustion): {label}",
+            severity=Severity.MEDIUM, url=url,
+            description=f"A JSON body nested {NEST_DEPTH} levels deep made the endpoint return {status}, while a "
+                        "shallow body of the same shape was handled normally. The parser recurses into attacker-"
+                        "controlled nesting with no depth guard, so a small crafted body can exhaust the stack or CPU.",
+            business_impact="A tiny, cheap-to-send request can crash a worker or spike CPU, so an attacker can take "
+                            "the endpoint (or the whole service) down with very little traffic.",
+            recommendation="Cap JSON nesting depth and overall body size before parsing (at the framework or a "
+                           "gateway), and reject over-deep or over-large bodies with 400/413.",
+            reproduction=(f"POST a {NEST_DEPTH}-level nested JSON object to {url}", f"The server returns {status}; a "
+                          "shallow body does not."),
+            evidence_ids=(ev,), tags=("large_payload", "availability", "dos"),
         )  # fmt: skip
 
     # -- C6.6 slow-endpoint baseline --------------------------------------------------------

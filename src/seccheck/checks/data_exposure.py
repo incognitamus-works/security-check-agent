@@ -74,6 +74,12 @@ EXPORT_WORDS = frozenset({
     "report", "reports", "statement", "statements", "backup", "backups", "dump", "share", "shared",
 })  # fmt: skip
 
+# C8.8: path words for a logged-in account's own data-export / "download my data" (GDPR) feature.
+ACCOUNT_EXPORT_WORDS = frozenset({
+    "gdpr", "takeout", "mydata", "datadownload", "dataexport", "exportdata", "downloaddata",
+    "privacy", "dsar", "datarequest", "mydata",
+})  # fmt: skip
+
 SENSITIVE_PATH_WORDS = frozenset({
     "admin", "administrator", "internal", "backup", "backups", "config", "configuration", "private",
     "secret", "secrets", "staging", "stage", "debug", "phpmyadmin", "wpadmin", "git", "env",
@@ -125,14 +131,16 @@ def _endpoint_url(base: str, e) -> str | None:  # noqa: ANN001
 
 
 class DataExposureModule(CheckModule):
-    check_ids = ("C8.1", "C8.2", "C8.6")
+    check_ids = ("C8.1", "C8.2", "C8.6", "C8.8")
 
     async def run(self, check_id: str, rc: RunContext) -> list[FindingDraft]:
         if check_id == "C8.1":
             return await self._api_pii(rc, check_id)
         if check_id == "C8.2":
             return await self._export_leaks(rc, check_id)
-        return await self._search_exposure(rc, check_id)
+        if check_id == "C8.6":
+            return await self._search_exposure(rc, check_id)
+        return await self._account_export(rc, check_id)
 
     # -- C8.1 PII in API responses ----------------------------------------------------------
 
@@ -355,6 +363,81 @@ class DataExposureModule(CheckModule):
                            "behind authentication so it is neither reachable nor indexable.",
             reproduction=(f"GET {url}", "The response carries no noindex header or meta tag."),
             evidence_ids=(ev,), tags=("search_exposure", "information_disclosure"),
+        )  # fmt: skip
+
+    # -- C8.8 account data export (export side only) ----------------------------------------
+
+    def _account_export_url(self, rc: RunContext) -> str | None:
+        base = origin(rc.scope.target)
+        for e in rc.sitemap.endpoints:
+            if e.method not in (None, "GET") or "{" in e.path:
+                continue
+            words = _words(e.path)
+            is_export = bool(words & ACCOUNT_EXPORT_WORDS) or (
+                {"account", "profile", "user", "me"} & words and {"export", "download", "data"} & words)
+            if is_export and not looks_destructive(base + e.path):
+                return base + e.path
+        return None
+
+    async def _account_export(self, rc: RunContext, check_id: str) -> list[FindingDraft]:
+        creds = credentials(rc, role="user") or credentials(rc)
+        if not creds:
+            raise NotApplicableError("no user test account is configured, so the data export can't be requested")
+        url = self._account_export_url(rc)
+        if url is None:
+            raise NotApplicableError("recon found no account data-export (GDPR / download-my-data) endpoint")
+        # The deletion half is destructive and is never run automatically; only the export is checked.
+        rc.note(check_id, "account deletion is not exercised automatically (it is destructive); only the data-export "
+                          "side is checked")  # fmt: skip
+        with isolated_jar(rc):
+            session = await login_isolated(rc, creds[0], check_id)
+            if not session.authenticated:
+                raise NotApplicableError(f"could not log in the user test account ({session.detail or 'no session'})")
+            r = await fetch(rc, check_id, url, headers=identity_headers(rc, session))
+            email = creds[0].username if "@" in creds[0].username else None
+            if r is None or r.status_code >= 400:
+                status = r.status_code if r is not None else "no response"
+                ev = record(rc, check_id, r, f"export request failed ({status})") if r is not None else ""
+                return [self._export_broken_finding(url, f"returned {status}", ev)]
+            body = r.content or b""
+            has_data = len(body) > 32 and (email is None or email.encode() in body or email in r.text)
+            if not has_data:
+                ev = record(rc, check_id, r, "export returned no account data")
+                return [self._export_broken_finding(url, "returned no recognisable account data", ev)]
+            secret_fields, pii_fields = scan_sensitive(_json(r) or {})
+            if secret_fields:
+                ev = record(rc, check_id, r, f"export includes {sorted(secret_fields)}")
+                return [self._export_oversharing_finding(url, sorted(secret_fields), ev)]
+            rc.note(check_id, "the account data export returned the logged-in account's data")
+            return []
+
+    def _export_broken_finding(self, url: str, detail: str, ev: str) -> FindingDraft:
+        return FindingDraft(
+            title="Account data export does not return the account's data",
+            severity=Severity.LOW, url=url,
+            description=f"The data-export feature for the logged-in account {detail}, so a data-subject access "
+                        "request isn't fulfilled. Deletion was not tested (it is destructive and never run "
+                        "automatically).",
+            business_impact="A data-export feature that doesn't deliver the user's data fails GDPR-style data-subject "
+                            "rights and erodes trust; regulators can act on unmet access requests.",
+            recommendation="Make sure the export endpoint returns the account's own data for an authenticated "
+                           "data-subject request, and test deletion and export end to end.",
+            reproduction=(f"GET {url}  (as a logged-in user)", f"The export {detail}."),
+            evidence_ids=(ev,) if ev else (), tags=("account_export", "data_subject_rights"),
+        )  # fmt: skip
+
+    def _export_oversharing_finding(self, url: str, fields: list[str], ev: str) -> FindingDraft:
+        return FindingDraft(
+            title="Account data export includes secret fields",
+            severity=Severity.MEDIUM, url=url,
+            description=f"The account data export carries secret field(s) the user should never receive: "
+                        f"{', '.join(fields)}. Field names are shown; their values are not stored.",
+            business_impact="Putting password hashes, tokens or secrets into a user-downloadable export hands them to "
+                            "anyone who gets the file, widening the blast radius of a single leaked download.",
+            recommendation="Export only the user's own content and profile data; never include credentials, hashes, "
+                           "internal tokens or other secrets in a data-subject export.",
+            reproduction=(f"GET {url}  (as a logged-in user)", f"The export includes: {', '.join(fields)}."),
+            evidence_ids=(ev,), tags=("account_export", "pii_exposure", "secret_exposure"),
         )  # fmt: skip
 
     # -- verification -----------------------------------------------------------------------

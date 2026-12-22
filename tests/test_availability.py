@@ -9,6 +9,7 @@ A ``@pytest.mark.lab`` test checks Juice Shop's unthrottled search endpoint.
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import httpx
@@ -28,13 +29,15 @@ from seccheck.checks.availability import (
 )
 from seccheck.checks.base import NotApplicableError
 from seccheck.recon.sitemap import Endpoint, Form, FormField, Page, SiteMap
-from seccheck.safety import HarmGate, NoApprover
+from seccheck.safety import ApprovalAnswer, CallbackApprover, HarmGate, NoApprover
 from seccheck.safety.net import make_http_client
+
+APPROVE = CallbackApprover(lambda r: ApprovalAnswer(True, "tester"))
 from tests.conftest import make_scope
 from tests.test_orchestrator import run, site_map
 
 
-def drive(ctx_factory, site, sm, check, *, timer=None):
+def drive(ctx_factory, site, sm, check, *, timer=None, approver=None, scope_kw=None):
     seen: list[httpx.Request] = []
 
     def wrapped(request: httpx.Request) -> httpx.Response:
@@ -44,10 +47,10 @@ def drive(ctx_factory, site, sm, check, *, timer=None):
     module = AvailabilityModule(timer) if timer is not None else AvailabilityModule()
 
     async def go():
-        ctx = ctx_factory(make_scope())
+        ctx = ctx_factory(make_scope(**(scope_kw or {})))
         async with make_http_client(ctx, inner=httpx.MockTransport(wrapped)) as client:
             rc = SimpleNamespace(scope=ctx.scope, env={}, sitemap=sm, http=client,
-                                 gate=HarmGate(ctx, NoApprover()),
+                                 gate=HarmGate(ctx, approver or NoApprover()),
                                  evidence=SimpleNamespace(record_http=lambda *a, **k: "ev"), scratch={},
                                  notes={}, note=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
             return await module.run(check, rc), ctx, rc, seen
@@ -247,6 +250,67 @@ def test_paginated_targets_finds_page_params(ctx_factory):
     rc = SimpleNamespace(scope=make_scope(), sitemap=paginated_map(param="page_size"))
     targets = paginated_targets(rc)
     assert len(targets) == 1 and targets[0].param == "page_size"
+
+
+# -- C6.3 large payloads (JSON nesting depth) -------------------------------------------------
+
+
+def payload_map(path: str = "/api/orders") -> SiteMap:
+    sm = site_map("https://shop.test", Feature.API)
+    sm.endpoints = [e for e in sm.endpoints if e.method != "POST"]  # drop the default login POST
+    sm.endpoints.append(Endpoint(method="POST", path=path, host="shop.test", api=True))
+    return sm
+
+
+def _depth(obj) -> int:
+    d = 0
+    while isinstance(obj, dict) and obj:
+        obj = next(iter(obj.values()))
+        d += 1
+    return d
+
+
+def payload_site(*, limited: bool):
+    """A POST endpoint that either bounds nesting depth (413) or chokes on it (500)."""
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method != "POST":
+            return httpx.Response(404)
+        try:
+            body = json.loads(request.content)
+        except ValueError:
+            return httpx.Response(400, json={"error": "bad json"})
+        if _depth(body) > 100:
+            return httpx.Response(413 if limited else 500, text="deep")
+        return httpx.Response(200, json={"ok": True})
+
+    return handle
+
+
+def test_c6_3_flags_missing_depth_limit(ctx_factory):
+    out, _, _, seen = drive(ctx_factory, payload_site(limited=False), payload_map(), "C6.3", approver=APPROVE)
+    assert len(out) == 1 and out[0].title.startswith("No limit on JSON nesting depth")
+    assert out[0].severity.value == "medium" and "large_payload" in out[0].tags
+    posts = [r for r in seen if r.method == "POST"]
+    assert len(posts) == 2, "one shallow and one deep body"
+    deepest = max(_depth(json.loads(r.content)) for r in posts)
+    assert deepest == 600 and all(len(r.content) < 20_000 for r in posts), "deep body is bounded and small"
+
+
+def test_c6_3_quiet_when_depth_is_bounded(ctx_factory):
+    out, _, _, _ = drive(ctx_factory, payload_site(limited=True), payload_map(), "C6.3", approver=APPROVE)
+    assert out == []
+
+
+def test_c6_3_not_applicable_without_json_post(ctx_factory):
+    sm = search_map()
+    sm.endpoints = [e for e in sm.endpoints if e.method != "POST"]  # only GET endpoints remain
+    with pytest.raises(NotApplicableError):
+        drive(ctx_factory, payload_site(limited=False), sm, "C6.3", approver=APPROVE)
+
+
+def test_c6_3_skipped_without_approval(ctx_factory):
+    out, _, _, seen = drive(ctx_factory, payload_site(limited=False), payload_map(), "C6.3")
+    assert out == [] and not any(r.method == "POST" for r in seen), "no write without gate approval"
 
 
 # -- C6.6 slow-endpoint baseline --------------------------------------------------------------
