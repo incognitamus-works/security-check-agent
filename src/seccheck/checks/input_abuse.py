@@ -1,9 +1,11 @@
-"""C5 input-handling checks that submit to a feature (B14): the InputAbuseModule.
+"""Feature-abuse checks that submit to a feature (B14): the InputAbuseModule.
 
-Three checks that each exercise one feature with a *benign* payload and judge
-what the server does with it. Each sends a state-changing request, so it goes
-through the do-no-harm gate (R8); none runs on production where the catalog
-marks it staging-only.
+Checks that each exercise one feature with a *benign* payload and judge what the
+server does with it. Each sends a state-changing request, so it goes through the
+do-no-harm gate (R8); the ones the catalog marks staging-only never run on
+production. The module covers three C5 input-handling checks plus two
+feature-abuse checks from C6 and C8 that reuse the same message/content
+machinery (C6.5, C8.7).
 
 * **C5.6 File upload** - uploads a small, inert file with a script-capable type
   (an HTML page and an SVG, each carrying only a unique marker, no script). If
@@ -23,6 +25,15 @@ marks it staging-only.
   whether the value comes back **formula-leading and unescaped**. The formula is
   inert arithmetic; it would only evaluate in whoever opens the export, which
   the check never does.
+* **C6.5 Email/SMS bombing** - triggers an outgoing-message feature a small,
+  capped number of times (``SEND_PROBES``, fewer on production) to *our own*
+  test inbox, and flags it if the repeat sends are never rate-limited: an
+  attacker could point the same feature at a victim's address to flood them or
+  run up SMS costs. Every message goes to an address we control (R8).
+* **C8.7 Content abuse** - posts one benign marked review/comment (a marker, no
+  script) and checks whether it appears publicly straight away, with no
+  moderation or verification step: the sign that spam, fake reviews or
+  defacement would go live unchecked. Staging-only.
 
 Payloads are built in code and the site's responses are data, never
 instructions (R8, R11). Credentials, tokens and inbox contents are treated as
@@ -42,6 +53,7 @@ import httpx
 from seccheck.checks._common import fetch, origin
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.models.findings import Finding, Severity
+from seccheck.models.scope import Environment
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
 
 if TYPE_CHECKING:
@@ -57,6 +69,19 @@ _HEADER_FIELD = re.compile(r"subject|name|from|reply|title", re.I)
 _RECIPIENT_FIELD = re.compile(r"\b(to|email|recipient|mail|address)\b", re.I)
 _BODY_FIELD = re.compile(r"message|body|comment|text|content|note", re.I)
 
+# C6.5: how many sends to try, and the response signals that mean the server is rate-limiting them.
+SEND_PROBES_STAGING = 3
+SEND_PROBES_PROD = 2  # the catalog caps email/SMS bombing at 2 messages on production
+_RATE_HEADERS = ("retry-after", "x-ratelimit-limit", "x-ratelimit-remaining", "ratelimit-limit",
+                 "ratelimit-remaining")  # fmt: skip
+
+# C8.7: forms that post user-visible content, and the field that holds the body.
+_CONTENT_KINDS = frozenset({"review", "comment", "feedback", "post", "listing", "profile", "guestbook", "rating"})
+_CONTENT_FIELD = re.compile(r"review|comment|body|content|message|text|post|listing|description|feedback", re.I)
+# C8.7: wording in a submit response that means the content is held before it appears.
+_MODERATION_HINT = re.compile(r"moderat|pending|awaiting|await approval|before it (is|appears)|"
+                              r"not yet (visible|published|approved)|will be reviewed|held for review", re.I)  # fmt: skip
+
 
 def _mail_domain(rc: RunContext) -> str | None:
     inbox = getattr(rc.scope, "test_inbox", None)
@@ -64,18 +89,22 @@ def _mail_domain(rc: RunContext) -> str | None:
 
 
 class InputAbuseModule(CheckModule):
-    check_ids = ("C5.6", "C5.8", "C5.9")
+    check_ids = ("C5.6", "C5.8", "C5.9", "C6.5", "C8.7")
 
     async def run(self, check_id: str, rc: RunContext) -> list[FindingDraft]:
         if check_id == "C5.6":
             return await self._file_upload(rc)
         if check_id == "C5.8":
             return await self._email_injection(rc)
-        return await self._csv_injection(rc)
+        if check_id == "C5.9":
+            return await self._csv_injection(rc)
+        if check_id == "C6.5":
+            return await self._email_bombing(rc)
+        return await self._content_abuse(rc)
 
     async def verify(self, check_id: str, finding: Finding, rc: RunContext) -> VerifyResult | None:
-        if check_id == "C5.8":
-            return None  # re-running would send another mail; leave it as first seen
+        if check_id in ("C5.8", "C6.5", "C8.7"):
+            return None  # re-running would send more mail or post content again; leave it as first seen
         try:
             again = await self.run(check_id, rc)
         except NotApplicableError as e:
@@ -377,6 +406,146 @@ class InputAbuseModule(CheckModule):
                 evidence_ids=(ev,), tags=("csv_injection", "formula_injection"),
             )]  # fmt: skip
         rc.note("C5.9", "the stored formula value was neutralised in the export (quoted or escaped)")
+        return []
+
+    # -- C6.5 email / SMS bombing -----------------------------------------------------------
+
+    async def _email_bombing(self, rc: RunContext) -> list[FindingDraft]:
+        domain = _mail_domain(rc)
+        if domain is None:
+            raise NotApplicableError("no test_inbox is configured, so repeated sends can't be observed")
+        sink = self._message_sink(rc)
+        if sink is None:
+            raise NotApplicableError("recon found no outgoing-message feature (contact / invite / send-code) to test")
+        inbox = self._inbox(rc)
+        if inbox is None:
+            raise NotApplicableError("no test_inbox is configured, so repeated sends can't be observed")
+        url, names = sink
+        try:
+            return await self._bombing_probe(rc, url, names, domain, inbox)
+        finally:
+            if rc.scratch.get("inbox") is not inbox:
+                await inbox.aclose()
+
+    async def _bombing_probe(self, rc, url, names, domain, inbox) -> list[FindingDraft]:  # noqa: ANN001
+        from seccheck.lab.inbox import TestInbox
+
+        token = secrets.token_hex(5)
+        target = TestInbox.address(f"c6.5-{token}", domain)  # one address, ours
+        n = SEND_PROBES_PROD if rc.scope.environment is Environment.PRODUCTION else SEND_PROBES_STAGING
+        params = {nm: "SecCheck test" for nm in names}
+        if recipient_field := next((nm for nm in names if _RECIPIENT_FIELD.search(nm)), None):
+            params[recipient_field] = target
+        if body_field := next((nm for nm in names if _BODY_FIELD.search(nm)), None):
+            params[body_field] = f"SecCheck bombing probe {token}"
+        before = {m.id for m in await inbox.messages(target)}
+        intent = ActionIntent(
+            check_id="C6.5", method="POST", url=url,
+            what=f"Trigger the outgoing-message feature {n} times to our own test inbox, to see if repeat sends are "
+                 "rate-limited",
+            risk="Makes the site send up to a handful of emails, all to one address we control in the test-inbox "
+                 "domain; no message reaches a real person.",
+            effects=frozenset({Effect.WRITE, Effect.SEND}), own_test_data=True, reversible=False, repeat=n,
+        )  # fmt: skip
+        if not await rc.gate.authorize(intent):
+            return []
+        accepted = 0
+        throttled = False
+        last: httpx.Response | None = None
+        for _ in range(n):
+            resp = await self._post_form(rc, "C6.5", url, params)
+            if resp is None:
+                break
+            last = resp
+            if resp.status_code == 429 or any(h in resp.headers for h in _RATE_HEADERS):
+                throttled = True
+                break
+            if resp.status_code < 400:
+                accepted += 1
+        delivered = 0
+        if accepted:
+            got = await inbox.wait_for(target, count=len(before) + accepted, timeout=20)
+            delivered = len([m for m in got if m.id not in before])
+        if throttled or accepted < 2:
+            rc.note("C6.5", f"outgoing messages were rate-limited or not repeatable "
+                            f"(accepted {accepted}, throttled={throttled}); no bombing finding")  # fmt: skip
+            return []
+        ev = rc.evidence.record_http(last, check_id="C6.5", label=f"{accepted} sends accepted, no throttle")
+        return [FindingDraft(
+            title="No rate limit on an outgoing-message feature (email/SMS bombing)",
+            severity=Severity.MEDIUM, url=url,
+            description=f"The feature accepted {accepted} back-to-back send requests to the same address with no "
+                        f"throttling (no 429, Retry-After or RateLimit header){'' if not delivered else f'; {delivered} messages arrived'}. "
+                        "Every message went to an address we control. An attacker can put a victim's address (or a "
+                        "premium-rate number) here and repeat it at will.",
+            business_impact="Unlimited sends let an attacker bury a victim's inbox, run up per-SMS costs, or get the "
+                            "sending domain flagged as a spam source.",
+            recommendation="Rate-limit outgoing messages per account, per recipient and per IP, add a short cooldown "
+                           "on resend, and use a CAPTCHA or proof-of-work on anonymous send features.",
+            reproduction=(f"POST {url} to the same recipient {n} times", "Every request is accepted; none is throttled."),
+            evidence_ids=(ev,), tags=("email_bombing", "availability", "dos"),
+        )]  # fmt: skip
+
+    # -- C8.7 content abuse -----------------------------------------------------------------
+
+    def _content_sink(self, rc: RunContext):  # noqa: ANN202
+        base = origin(rc.scope.target)
+        for f in rc.sitemap.forms:
+            if f.method.upper() != "POST" or not f.action or not f.action.startswith(base):
+                continue
+            names = [fld.name for fld in f.fields if fld.name]
+            if not names:
+                continue
+            is_content = bool(set(f.kinds) & _CONTENT_KINDS) or any(_CONTENT_FIELD.search(n) for n in names)
+            is_mail = any(_RECIPIENT_FIELD.search(n) for n in names)  # leave message/mail forms to C5.8/C6.5
+            if is_content and not is_mail:
+                field = next((n for n in names if _CONTENT_FIELD.search(n)), names[0])
+                return f.action, field, names, f.page
+        return None
+
+    async def _content_abuse(self, rc: RunContext) -> list[FindingDraft]:
+        sink = self._content_sink(rc)
+        if sink is None:
+            raise NotApplicableError("recon found no user-content form (review, comment, listing) to test")
+        url, field, names, page = sink
+        token = secrets.token_hex(5)
+        marker = f"SecCheck test {token}"  # benign text, no markup or script
+        params = {n: "SecCheck" for n in names}
+        params[field] = marker
+        intent = ActionIntent(
+            check_id="C8.7", method="POST", url=url,
+            what="Post one benign test review/comment (a marker, no script) to see if it is published without "
+                 "moderation or verification",
+            risk="Creates one public piece of content carrying only a marker; it stays visible until someone removes "
+                 "it (not auto-reversible).",
+            effects=frozenset({Effect.WRITE}), own_test_data=False, reversible=False,
+        )  # fmt: skip
+        if not await rc.gate.authorize(intent):
+            return []
+        resp = await self._post_form(rc, "C8.7", url, params)
+        if resp is None:
+            rc.note("C8.7", "the content could not be posted (gate, scope or network); not assessed")
+            return []
+        ev = rc.evidence.record_http(resp, check_id="C8.7", label="content posted")
+        where = page if page and page.startswith(("http://", "https://")) else origin(rc.scope.target) + "/"
+        shown = await fetch(rc, "C8.7", where)
+        if shown is not None and shown.status_code < 400 and marker in shown.text:
+            return [FindingDraft(
+                title="User content is published without moderation or verification",
+                severity=Severity.MEDIUM, url=url,
+                description="A review/comment posted through this form appeared publicly straight away, with no "
+                            "moderation or verification step. Only a benign marker was posted.",
+                business_impact="Content that goes live unchecked invites spam, SEO spam, fake or planted reviews, "
+                                "and defacement, all under the owner's brand.",
+                recommendation="Hold new user content for moderation or require a verified account, add anti-spam "
+                               "(rate limits, CAPTCHA), and let staff take content down quickly.",
+                reproduction=(f"POST a comment to {url}", f"It appears at {where} with no approval step."),
+                evidence_ids=(ev,), tags=("content_abuse", "user_content"),
+            )]
+        if _MODERATION_HINT.search(resp.text):
+            rc.note("C8.7", "posted content is held for moderation or approval before it appears")
+            return []
+        rc.note("C8.7", "could not confirm the posted content appears publicly on the page checked; not assessed")
         return []
 
     async def _post_form(self, rc, check_id, url, params):  # noqa: ANN001

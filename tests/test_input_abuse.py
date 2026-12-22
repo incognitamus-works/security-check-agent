@@ -296,3 +296,119 @@ def test_all_writes_go_through_the_gate(ctx_factory):
     _, ctx, _, seen = drive(ctx_factory, upload_site(mode="served"), upload_map(), "C5.6")
     gated = [e for e in ctx.audit.events(ctx.run_id, kind="gate") if e.get("check_id") == "C5.6"]
     assert any(r.method == "POST" for r in seen) and gated
+
+
+# -- C6.5 email / SMS bombing -----------------------------------------------------------------
+
+
+def bombing_site(mailbox, *, throttle_after=None):
+    """POST /contact sends to the given recipient; starts returning 429 after ``throttle_after`` sends."""
+    n = [0]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/contact" and request.method == "POST":
+            if throttle_after is not None and n[0] >= throttle_after:
+                return httpx.Response(429, text="slow down")
+            form = dict(httpx.QueryParams(request.content.decode()))
+            to = form.get("to", "")
+            if to:
+                n[0] += 1
+                mailbox.append(_msg(str(n[0]), to, form.get("message", "")))
+            return httpx.Response(200, json={"status": "sent"})
+        return httpx.Response(404)
+
+    return handle
+
+
+def test_c6_5_flags_missing_send_rate_limit(ctx_factory):
+    mailbox: list = []
+    out, _, _, seen = drive(ctx_factory, bombing_site(mailbox), contact_map(), "C6.5",
+                            scope_kw={"test_inbox": INBOX}, scratch={"inbox": make_inbox(mailbox)})  # fmt: skip
+    assert len(out) == 1 and out[0].title.startswith("No rate limit on an outgoing-message feature")
+    assert "email_bombing" in out[0].tags and out[0].severity.value == "medium"
+    posts = [r for r in seen if r.url.path == "/contact"]
+    assert len(posts) == 3, "staging sends SEND_PROBES_STAGING times"
+    recipients = [a for m in mailbox for a in m["to"]]
+    assert recipients and all(a.endswith("@lab.test") and a.startswith("sc-") for a in recipients), recipients
+
+
+def test_c6_5_quiet_when_throttled(ctx_factory):
+    mailbox: list = []
+    out, _, rc, _ = drive(ctx_factory, bombing_site(mailbox, throttle_after=1), contact_map(), "C6.5",
+                          scope_kw={"test_inbox": INBOX}, scratch={"inbox": make_inbox(mailbox)})  # fmt: skip
+    assert out == [] and "C6.5" in rc.notes
+
+
+def test_c6_5_production_caps_sends_at_two(ctx_factory):
+    mailbox: list = []
+    _, _, _, seen = drive(ctx_factory, bombing_site(mailbox), contact_map(), "C6.5",
+                          scope_kw={"test_inbox": INBOX, "environment": "production"},
+                          scratch={"inbox": make_inbox(mailbox)})  # fmt: skip
+    assert len([r for r in seen if r.url.path == "/contact"]) == 2
+
+
+def test_c6_5_not_applicable_without_inbox(ctx_factory):
+    with pytest.raises(NotApplicableError, match="test_inbox"):
+        drive(ctx_factory, bombing_site([]), contact_map(), "C6.5")
+
+
+def test_c6_5_skipped_without_approval(ctx_factory):
+    mailbox: list = []
+    out, _, _, seen = drive(ctx_factory, bombing_site(mailbox), contact_map(), "C6.5", approver=NoApprover(),
+                            scope_kw={"test_inbox": INBOX}, scratch={"inbox": make_inbox(mailbox)})  # fmt: skip
+    assert out == [] and mailbox == [] and not any(r.url.path == "/contact" for r in seen)
+
+
+# -- C8.7 content abuse -----------------------------------------------------------------------
+
+
+def content_map() -> SiteMap:
+    sm = site_map("https://shop.test", Feature.USER_CONTENT)
+    sm.pages.append(Page(url="https://shop.test/product/1", status=200, title="P"))
+    sm.forms.append(Form(page="https://shop.test/product/1", action="https://shop.test/review", method="POST",
+                         fields=[FormField(name="comment", type="textarea")], kinds=["review"]))  # fmt: skip
+    return sm
+
+
+def review_site(*, moderated: bool):
+    store: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/review" and request.method == "POST":
+            form = dict(httpx.QueryParams(request.content.decode()))
+            store.append(form.get("comment", ""))
+            msg = "Thanks, your review is pending moderation" if moderated else "Thanks for your review"
+            return httpx.Response(200, text=msg)
+        if request.url.path == "/product/1":
+            shown = "" if moderated else "".join(store)
+            return httpx.Response(200, text=f"<html><body>{shown}</body></html>",
+                                  headers={"content-type": "text/html"})  # fmt: skip
+        return httpx.Response(404)
+
+    return handle, store
+
+
+def test_c8_7_flags_unmoderated_content(ctx_factory):
+    site, store = review_site(moderated=False)
+    out, _, _, seen = drive(ctx_factory, site, content_map(), "C8.7")
+    assert len(out) == 1 and out[0].title == "User content is published without moderation or verification"
+    assert "content_abuse" in out[0].tags
+    assert store and "<script" not in store[0].lower(), "only benign marker text is posted"
+    assert sum(1 for r in seen if r.url.path == "/review") == 1, "content is posted once"
+
+
+def test_c8_7_quiet_when_moderated(ctx_factory):
+    site, _ = review_site(moderated=True)
+    out, _, rc, _ = drive(ctx_factory, site, content_map(), "C8.7")
+    assert out == [] and any("moderation" in n for n in rc.notes.get("C8.7", []))
+
+
+def test_c8_7_not_applicable_without_content_form(ctx_factory):
+    with pytest.raises(NotApplicableError, match="user-content"):
+        drive(ctx_factory, review_site(moderated=False)[0], contact_map(), "C8.7")
+
+
+def test_c8_7_skipped_without_approval(ctx_factory):
+    site, store = review_site(moderated=False)
+    out, _, _, seen = drive(ctx_factory, site, content_map(), "C8.7", approver=NoApprover())
+    assert out == [] and store == [] and not any(r.url.path == "/review" for r in seen)

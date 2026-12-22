@@ -23,8 +23,8 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B12 | C4 money logic on staging, own test baskets only: passive money-flow review, quantity validation, coupon ownership (nothing checked out or paid; added items removed) | Partly (C4.0, C4.2, C4.3) |
 | B13 | R7 spend ledger: one place to pay, hard caps (per order, total, count), refunds every order at the end (also after a stop), reconciliation table in results and report | Done (no check places orders yet) |
 | B13a | Catch-up: logged-in crawl and the high-priority checks left over from C2, C3, C4 and C7 | Done (logged-in crawl, form login, 7 account/access checks, and the 6 money checks C4.1/C4.4/C4.5/C4.6/C4.7/C4.11 with a capped parallel-burst allowance) |
-| B14 | C5 injection, C6 availability (capped), the rest of C8 | In progress (all of C5: SQLi, XSS, command injection/SSTI, path traversal, SSRF, XXE, file upload, email injection, CSV injection; all read-only C6: missing rate limits, unbounded pagination, slow-endpoint timing map, cache bypass / origin-IP exposure, scraping resistance; read-only rest of C8: PII in API responses, export/share-link leaks, search-engine exposure) |
-| B15+ | The write-based C6 and C8 checks (content abuse, account deletion, bombing, load), chatbot checks (C10), HTML report and re-test, benchmark | Planned |
+| B14 | C5 injection, C6 availability (capped), the rest of C8 | In progress (all of C5: SQLi, XSS, command injection/SSTI, path traversal, SSRF, XXE, file upload, email injection, CSV injection; all read-only C6: missing rate limits, unbounded pagination, slow-endpoint timing map, cache bypass / origin-IP exposure, scraping resistance; read-only rest of C8: PII in API responses, export/share-link leaks, search-engine exposure; gated feature abuse: email/SMS bombing, content abuse) |
+| B15+ | The remaining C6 write checks (large payloads, ReDoS, load test) and C8.8 account deletion/export, chatbot checks (C10), HTML report and re-test, benchmark | Planned |
 
 ## How it stays safe
 
