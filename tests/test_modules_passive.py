@@ -427,8 +427,9 @@ def test_juice_shop_passive_modules(ctx_factory):
     env = load_env_file(LAB / ".env.lab")
     ctx = ctx_factory(load_scope(LAB / "scope.juiceshop.yaml"), resolver=None)
     # This B8 test is about the passive, read-only modules; the modules that log in or write (B10 auth,
-    # B11 access control, B12 money, B13a account/CSRF) send gated POSTs by design.
-    active = ("AuthModule", "AccountModule", "AccessControlModule", "MoneyModule", "RequestForgeryModule")
+    # B11 access control, B12 money, B13a account/payments/CSRF) send gated POSTs by design.
+    active = ("AuthModule", "AccountModule", "AccessControlModule", "MoneyModule", "PaymentsModule",
+              "RequestForgeryModule")  # fmt: skip
     passive = [m for m in installed_modules() if m.name not in active]
     mods = [NucleiModule(use_nuclei=False) if isinstance(m, NucleiModule) else m for m in passive]
     res = run(run_orchestrator(ctx, env=env, browser=False, login=False, registry=ModuleRegistry(mods)))

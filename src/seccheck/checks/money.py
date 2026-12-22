@@ -21,9 +21,10 @@ How it stays safe (R2, R7, R8, P2):
 * Product ids come from the site's public product listing, basket ids from the
   test accounts' own login responses. Nothing is enumerated.
 
-Not covered yet (PLAN.md): C4.1 price tampering, C4.4 races (needs the capped
-burst allowance), C4.5 checkout skipping and the rest of C4, coupon reuse and
-stacking with codes the owner provides.
+The rest of C4 lives in ``payments.py`` (B13a): C4.1 price tampering, C4.4 races
+(the capped burst allowance), C4.5 checkout skipping, C4.6 forged webhooks, C4.7
+refund abuse and C4.11 shipping/tax. Still not built: coupon reuse and stacking
+with codes the owner provides, and C4.8/C4.9/C4.10/C4.12-C4.15.
 """
 
 from __future__ import annotations

@@ -166,7 +166,8 @@ def installed_modules() -> list[CheckModule]:
     from seccheck.checks.mail_tls import MailTlsModule
     from seccheck.checks.money import MoneyModule
     from seccheck.checks.nuclei import NucleiModule
+    from seccheck.checks.payments import PaymentsModule
     from seccheck.checks.request_forgery import RequestForgeryModule
 
     return [ExposureModule(), NucleiModule(), ClientSideModule(), MailTlsModule(), AuthModule(), AccountModule(),
-            AccessControlModule(), MoneyModule(), RequestForgeryModule()]
+            AccessControlModule(), MoneyModule(), PaymentsModule(), RequestForgeryModule()]

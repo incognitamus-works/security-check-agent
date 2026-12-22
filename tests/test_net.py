@@ -331,3 +331,53 @@ def test_context_close_writes_run_end(ctx_factory):
     log = AuditLog(ctx.run_dir / "audit.sqlite")
     assert log.events(ctx.run_id)[-1]["kind"] == "run_end"
     log.close()
+
+
+def test_burst_skips_rate_limit_but_still_budgets_permits_and_logs(ctx_factory):
+    """The C4.4 burst allowance: tag(burst=True) skips the rate limiter's even spacing, but the
+    requests still consume the budget, need a permit, and are audited."""
+    ctx = ctx_factory()
+    rec = Recorder()
+    waits = {"n": 0}
+    original = ctx.limiter.wait
+
+    async def counting_wait():
+        waits["n"] += 1
+        return await original()
+
+    ctx.limiter.wait = counting_wait  # type: ignore[method-assign]
+    url = "https://shop.test/rest/reward/claim"
+
+    async def go():
+        async with make_http_client(ctx, inner=rec.transport()) as c:
+            await c.get("https://shop.test/warm")  # a normal request: spaced by the limiter
+            d = await HarmGate(ctx).authorize(ActionIntent(
+                "C4.4", "POST", url, what="Race a one-time claim", own_test_data=True, reversible=True, repeat=3))
+            assert d.allowed
+            return await asyncio.gather(*(
+                c.post(url, json={"i": i}, extensions=tag("C4.4", burst=True)) for i in range(3)
+            ))
+
+    responses = run(go())
+    assert [r.status_code for r in responses] == [200, 200, 200]
+    assert len([r for r in rec.sent if r.url.path.endswith("/claim")]) == 3
+    assert waits["n"] == 1  # only the warm-up GET was spaced; the 3 burst requests were not
+    assert ctx.budget.used == 4  # but all four still counted against the budget
+    assert kinds(ctx).count("request") == 4
+
+
+def test_burst_still_needs_a_permit(ctx_factory):
+    """A burst-tagged POST with no gate permit is refused by the network layer, like any write."""
+    from seccheck.safety import UngatedActionError
+
+    ctx = ctx_factory()
+    rec = Recorder()
+
+    async def go():
+        async with make_http_client(ctx, inner=rec.transport()) as c:
+            with pytest.raises(UngatedActionError):
+                await c.post("https://shop.test/rest/reward/claim", extensions=tag("C4.4", burst=True))
+
+    run(go())
+    assert rec.sent == []
+    assert "refused_ungated" in kinds(ctx)
