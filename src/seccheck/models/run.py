@@ -36,6 +36,8 @@ class ReconSummary(BaseModel):
     flows: list[str]
     tech: list[str]
     notes: list[str] = Field(default_factory=list)
+    logged_in: bool = False  # recon also crawled signed in as a user test account
+    login_only_pages: int = 0
 
 
 class AuditHeadRef(BaseModel):

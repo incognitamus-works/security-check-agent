@@ -479,6 +479,8 @@ def test_juice_shop_end_to_end_no_modules(ctx_factory):
     assert "GraphQL" in res.outcome("C9.2").reason
     assert res.outcome("C8.3").status is OutcomeStatus.RAN and res.findings == []
     assert (ctx.run_dir / "results.json").exists() and (ctx.run_dir / "sitemap.json").exists()
-    # The loop itself sent nothing beyond recon's reads.
+    # The loop itself sent nothing beyond recon's reads and its one gated login (B13a).
     sent = ctx.audit.events(ctx.run_id, "request")
-    assert sent and all(e["method"] in ("GET", "HEAD", "OPTIONS") for e in sent)
+    writes = [e for e in sent if e["method"] not in ("GET", "HEAD", "OPTIONS")]
+    assert res.recon.logged_in and len(sent) > 1
+    assert [e["target"].endswith("/rest/user/login") for e in writes] == [True] and "gate_event" in writes[0]["detail"]

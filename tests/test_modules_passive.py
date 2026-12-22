@@ -430,7 +430,7 @@ def test_juice_shop_passive_modules(ctx_factory):
     # control, B12 money) send gated POSTs by design.
     passive = [m for m in installed_modules() if m.name not in ("AuthModule", "AccessControlModule", "MoneyModule")]
     mods = [NucleiModule(use_nuclei=False) if isinstance(m, NucleiModule) else m for m in passive]
-    res = run(run_orchestrator(ctx, env=env, browser=False, registry=ModuleRegistry(mods)))
+    res = run(run_orchestrator(ctx, env=env, browser=False, login=False, registry=ModuleRegistry(mods)))
     titles = {f.title: f for f in res.findings}
     for t in ("Directory listing is on: /ftp", "Directory listing is on: /encryptionkeys",
               "Debug or monitoring page is public: /metrics", "API documentation is public: /api-docs/",

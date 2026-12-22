@@ -234,6 +234,8 @@ def render_markdown(r: Report) -> str:
     out.append("")
     out.append(f"Recon ({_t(rc.mode)}): {rc.pages} pages, {rc.endpoints} endpoints ({rc.api_endpoints} API).")
     out.append("")
+    if rc.logged_in:
+        out.append(f"- Also crawled signed in as a user test account: {rc.login_only_pages} page(s) only seen after login")
     out.append(f"- Features: {_t(', '.join(rc.features)) or 'none found'}")
     out.append(f"- Flows: {_t(', '.join(rc.flows)) or 'none found'}")
     out.append(f"- Technology: {_t(', '.join(rc.tech)) or 'not identified'}")

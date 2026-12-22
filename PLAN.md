@@ -244,11 +244,30 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B11 | **C3** access control | Finds Juice Shop's cross-user data access | Done for C3.1, C3.2, C3.4 (basket IDOR and two user listings found on Juice Shop); C3.3/C3.5/C3.6 and the logged-in browser crawl carried forward |
 | B12 | **C4** money logic on staging with payment test mode | Finds Juice Shop's basket and coupon bugs | Done for C4.0, C4.2, C4.3 (negative/zero/fractional quantities and a coupon endpoint that acts on another account's basket found on Juice Shop); the rest of C4 and the race-burst allowance carried forward |
 | B13 | **R7** production purchases: spend ledger, caps, refunds, reconciliation table | Dry run against a fake shop stays within caps and refunds every order | Done (`SpendLedger`; tested against a fake shop). No shipped check places orders yet |
+| B13a | **Catch-up:** logged-in crawl, then the high-priority checks left over from B8 and B10–B12: C2.4, C2.5, C2.11, C2.13, C3.3, C3.6, C4.1, C4.4, C4.5, C4.6, C4.7, C4.11, C7.2 | The site map includes pages found only after login, and each check has a module tested against a lab target or fake shop | In progress: logged-in crawl done (Juice Shop and DVWA); the 13 checks not started |
 | B14 | **C5, C6** (capped), rest of **C8** | Results on DVWA match its known issues | |
 | B15 | **C10** chatbot module + **§7** config questionnaire | Tested against a small chatbot built for the lab | |
 | B16 | **Reporter v2:** HTML, severity scoring, `seccheck retest` | A re-test after a fix shows the finding as fixed | |
 | B17 | **Benchmark:** found vs missed on Juice Shop/DVWA, false-positive rate | Scorecard tracked across versions | |
 | B18 | Later: C9 platform modules, scheduled runs, PDF reports, dashboard | — | |
+
+**Scope of B13a (catch-up):** where a carried-forward note below names an earlier step for one of these items, B13a replaces it. It is numbered B13a so that references to B14–B18 stay valid.
+- Order: the logged-in crawl first, because several checks need pages and ids that only appear after login. Then account and access checks (C2.4, C2.5, C2.11, C2.13, C3.3, C3.6, C7.2), then money checks (C4.1, C4.4, C4.5, C4.6, C4.7, C4.11).
+- C4.4 needs the separate, capped burst allowance (from B1). Any check that pays goes through `SpendLedger` (B13). C3.3 and C4.6 stay staging-only.
+- C2.4 needs a lab target that sends email, because neither Juice Shop nor DVWA does (from B4).
+- Still not assigned to a step (medium/low priority): C1.6, C1.7, C2.7, C2.8, C2.9, C2.12, C2.14, C3.5, C4.8, C4.9, C4.10, C4.12, C4.13, C4.14, C4.15, C7.7.
+
+**Decided in B13a (logged-in crawl):** after the logged-out crawl, recon signs in once as the first *user* test account (never the admin one) and crawls again with its own page limit (`recon/login.py`; `--no-login` turns it off).
+- **Browser mode** fills in the site's own login form. Only a POST that carries both the typed username and password is put to the do-no-harm gate, once; any other write is still refused by the proxy. A form that would put the password in the URL is aborted.
+- **HTTP mode** uses the same JSON login as C2/C3. A cookie alone doesn't count as a login unless the site also stops showing its login form.
+- While signed in, links that look like they do something (`enable`, `save`, `subscribe`, ...) aren't followed, on top of the usual logout and destructive ones. A failed login is noted and the logged-out map is kept.
+- The site map marks pages and endpoints first seen after login (`logged_in`), and pages that were refused before and opened after (`status_logged_in`).
+
+**Open after the logged-in crawl:**
+- The C2/C3/C4 checks still log in with JSON only (`auth_session.login`), so they can't log in to a site with a classic form and CSRF token, such as DVWA. The browser crawl can. Sharing that login with the checks is needed before they work on such sites. HTTP-mode recon has the same limit.
+- A site that asks for a second factor, or hashes the password in the browser before sending it, is crawled logged out only.
+- "Only after login" is relative to what the logged-out crawl reached: if that crawl hit its page limit, a public page can be marked as well.
+- Session loss in the middle of the crawl isn't detected.
 
 **Carried forward from B1:**
 - C4.4 race tests need parallel bursts, which the global rate limiter spaces out. B12 adds a separate, explicitly capped burst allowance rather than loosening R5.

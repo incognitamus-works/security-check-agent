@@ -167,7 +167,8 @@ def recon(
     scope_file: Path = typer.Argument(..., help="Path to scope.yaml"),
     env_file: Path | None = typer.Option(None, help="KEY=VALUE file with test-account credentials, e.g. lab/.env.lab"),
     browser: bool = typer.Option(True, "--browser/--no-browser", help="Render pages in headless Chromium (needed for single-page apps)"),
-    max_pages: int = typer.Option(60, help="Stop after this many pages"),
+    max_pages: int = typer.Option(60, help="Stop after this many pages (the logged-in crawl gets the same number again)"),
+    login: bool = typer.Option(True, "--login/--no-login", help="Crawl again signed in as the first user test account"),
     runs_dir: Path = typer.Option(Path("runs"), help="Where run folders are created"),
 ) -> None:
     """Crawl the target (read-only) and write runs/<id>/sitemap.json, then show which checks apply."""
@@ -176,20 +177,24 @@ def recon(
     from seccheck.checks.applicability import plan_checks
     from seccheck.models.findings import OutcomeStatus
     from seccheck.recon import ReconLimits, run_recon
-    from seccheck.safety import SafetyContext
+    from seccheck.safety import HarmGate, SafetyContext
 
     scope, env = _scope_for_run(scope_file, env_file)
 
     ctx = SafetyContext.create(scope, runs_dir=runs_dir)
     typer.echo(f"run {ctx.run_id}: recon of {scope.target} ({'browser' if browser else 'http'}); to stop, create the file {ctx.run_dir / 'STOP'}")
     try:
-        sm = _asyncio.run(run_recon(ctx, browser=browser, limits=ReconLimits(max_pages=max_pages)))
+        sm = _asyncio.run(run_recon(
+            ctx, browser=browser, limits=ReconLimits(max_pages=max_pages), env=env, gate=HarmGate(ctx), login=login))
     finally:
         ctx.close()
 
     typer.secho(f"site map: {ctx.run_dir / 'sitemap.json'}", fg=typer.colors.GREEN)
     typer.echo(f"  pages {len(sm.pages)}, routes {len(sm.routes)}, forms {len(sm.forms)}, "
                f"endpoints {len(sm.endpoints)} ({len(sm.api_endpoints())} API), scripts {len(sm.scripts)}")
+    if sm.logged_in:
+        typer.echo(f"  logged in: yes, {len(sm.login_only_pages())} page(s) and "
+                   f"{sum(e.logged_in for e in sm.endpoints)} endpoint(s) found only after login")
     if sm.tech:
         typer.echo(f"  tech: {', '.join(t.name for t in sm.tech)}")
     for fl in sm.flows:
@@ -210,7 +215,8 @@ def run_cmd(
     env_file: Path | None = typer.Option(None, help="KEY=VALUE file with test-account credentials, e.g. lab/.env.lab"),
     sitemap: Path | None = typer.Option(None, help="Reuse a site map from an earlier `seccheck recon` instead of crawling again"),
     browser: bool = typer.Option(True, "--browser/--no-browser", help="Recon in headless Chromium (needed for single-page apps)"),
-    max_pages: int = typer.Option(60, help="Recon stops after this many pages"),
+    max_pages: int = typer.Option(60, help="Recon stops after this many pages (the logged-in crawl gets the same number again)"),
+    login: bool = typer.Option(True, "--login/--no-login", help="Crawl again signed in as the first user test account"),
     prompt: bool = typer.Option(True, "--prompt/--no-prompt", help="Ask in the terminal about doubtful actions (on_doubtful: ask)"),
     nuclei: bool = typer.Option(True, "--nuclei/--no-nuclei", help="Run nuclei (Docker) for C1.2"),
     report: bool = typer.Option(True, "--report/--no-report", help="Write report.md and report.json at the end"),
@@ -248,7 +254,7 @@ def run_cmd(
     try:
         result = asyncio.run(run_orchestrator(
             ctx, sm, registry=registry, env=env, approver=approver,
-            **({} if sm else {"browser": browser, "limits": ReconLimits(max_pages=max_pages)}),
+            **({} if sm else {"browser": browser, "limits": ReconLimits(max_pages=max_pages), "login": login}),
         ))  # fmt: skip
     except SiteMapMismatchError as e:
         typer.secho(str(e), fg=typer.colors.RED, err=True)

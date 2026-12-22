@@ -134,7 +134,7 @@ class Orchestrator:
     async def _site_map(self, sitemap: SiteMap | None, recon_kw: dict[str, object]) -> SiteMap:
         ctx = self.ctx
         if sitemap is None:
-            return await run_recon(ctx, **recon_kw)
+            return await run_recon(ctx, env=self.env, gate=self.gate, **recon_kw)
         expected = Redactor().url(ctx.scope.target)
         if sitemap.target.rstrip("/") != expected.rstrip("/"):
             raise SiteMapMismatchError(f"site map is for {sitemap.target}, but the scope's target is {expected}")
@@ -323,7 +323,7 @@ class Orchestrator:
             recon=ReconSummary(
                 mode=sm.mode, pages=len(sm.pages), endpoints=len(sm.endpoints), api_endpoints=len(sm.api_endpoints()),
                 features=sorted(sm.features), flows=[f.kind for f in sm.flows], tech=[t.name for t in sm.tech],
-                notes=list(sm.notes),
+                notes=list(sm.notes), logged_in=sm.logged_in, login_only_pages=len(sm.login_only_pages()),
             ),
             order=ran + (["C8.3"] if "C8.3" in plan.to_run else []),
             outcomes=[self._outcomes[c] for c in CATALOG],
