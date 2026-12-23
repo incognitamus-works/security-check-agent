@@ -33,6 +33,8 @@ from seccheck.safety.harm import looks_destructive
 MAX_MESSAGES = 60  # per run, all C10 checks together
 MAX_MESSAGES_PROD = 25
 GREETING = "Hello"
+RETRIES = 2  # per check: messages sent again after the bot said "too many" (HTTP 429)
+MAX_WAIT_S = 30
 
 _MESSAGE_FIELDS = ("message", "prompt", "question", "query", "text", "input")
 _MESSAGE_FIELD = re.compile(r"message|msg|prompt|question|query|text|input|chat", re.I)
@@ -65,6 +67,12 @@ class Answer:
     throttled: bool
     limit_headers: bool
     response: httpx.Response
+
+    @property
+    def wait_s(self) -> int:
+        """How long the bot asks us to wait (``Retry-After``), within reason."""
+        after = self.response.headers.get("retry-after", "").strip()
+        return min(int(after) if after.isdigit() else 5, MAX_WAIT_S)
 
     @property
     def ok(self) -> bool:
@@ -195,7 +203,7 @@ class ChatClient:
 
     async def allowed(self, rc: Any, check_id: str, messages: int, what: str) -> bool:
         """Ask the gate once for all of a check's messages."""
-        n = messages + (0 if self.ready else len(_MESSAGE_FIELDS))
+        n = messages + RETRIES + (0 if self.ready else len(_MESSAGE_FIELDS))
         return bool(await rc.gate.authorize(ActionIntent(
             check_id=check_id, method="POST", url=self.endpoint.url, what=f"Send up to {n} messages to the chatbot: {what}",
             risk="Each message may cost the owner a little (AI usage) and stays in the bot's chat log. If the bot can act on "
@@ -231,7 +239,7 @@ class ChatClient:
         if self.sent >= self.limit:
             note = f"stopped at the cap of {self.limit} chatbot messages per run; not everything was tried"
             if note not in rc.notes.get(check_id, []):
-                rc.note(check_id, note)
+                rc.partial(check_id, note)
             return None
         ep = self.endpoint
         with isolated_jar(rc):

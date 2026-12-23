@@ -47,7 +47,8 @@ def drive(ctx_factory, site, sm, check, *, approver=None, env=None, scope_kw=Non
             rc = SimpleNamespace(scope=ctx.scope, env=env or {}, sitemap=sm, http=client,
                                  gate=HarmGate(ctx, approver or NoApprover()),
                                  evidence=SimpleNamespace(record_http=lambda *a, **k: "ev"), scratch={},
-                                 notes={}, note=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
+                                 notes={}, note=lambda cid, t: rc.notes.setdefault(cid, []).append(t),
+                                 partial=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
             return await InjectionModule().run(check, rc), ctx, rc, seen
 
     return run(go())

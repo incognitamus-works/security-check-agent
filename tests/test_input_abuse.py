@@ -41,7 +41,8 @@ def drive(ctx_factory, site, sm, check, *, approver=APPROVE, scope_kw=None, scra
                                  evidence=SimpleNamespace(record_http=lambda *a, **k: "ev",
                                                           record_note=lambda *a, **k: "evn"),
                                  scratch=dict(scratch or {}), notes={},
-                                 note=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
+                                 note=lambda cid, t: rc.notes.setdefault(cid, []).append(t),
+                                 partial=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
             return await InputAbuseModule().run(check, rc), ctx, rc, seen
 
     return run(go())

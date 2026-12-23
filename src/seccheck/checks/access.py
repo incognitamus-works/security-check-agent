@@ -492,12 +492,15 @@ class AccessControlModule(CheckModule):
         with isolated_jar(rc):
             control = await self._register(rc, url, domain, extra=None)
             if control is None or not isinstance(control, dict):
-                rc.note("C3.3", "the registration endpoint did not return a readable account record, so extra fields "
+                rc.partial("C3.3", "the registration endpoint did not return a readable account record, so extra fields "
                                 "could not be compared; mass assignment not assessed")  # fmt: skip
                 return []
             tampered = await self._register(rc, url, domain, extra=self._PRIV_FIELDS)
+            if isinstance(tampered, int) and 400 <= tampered < 500:
+                rc.note("C3.3", f"a sign-up with extra privileged fields was refused (HTTP {tampered}), a normal one was not")
+                return []
             if not isinstance(tampered, dict):
-                rc.note("C3.3", "the tampered registration was refused or returned no record; not assessed")
+                rc.partial("C3.3", "the tampered registration returned no record; not assessed")
                 return []
         out: list[FindingDraft] = []
         for field, value in self._PRIV_FIELDS.items():
@@ -578,7 +581,7 @@ class AccessControlModule(CheckModule):
         with isolated_jar(rc):
             s = await login_isolated(rc, users[0], "C3.6")
             if not s.authenticated:
-                rc.note("C3.6", f"could not log in the test account ({s.detail or 'no session'}); not assessed")
+                rc.partial("C3.6", f"could not log in the test account ({s.detail or 'no session'}); not assessed")
                 return []
             urls = self._document_urls(rc, s)
             if not urls:

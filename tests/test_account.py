@@ -43,7 +43,8 @@ def drive(ctx_factory, site, sm, fn, *, approver=APPROVE, env=ENV, inbox=None, r
             scratch = {"inbox": inbox} if inbox is not None else {}
             rc = SimpleNamespace(scope=ctx.scope, env=env, sitemap=sm, http=client,
                                  gate=HarmGate(ctx, approver), evidence=evidence, scratch=scratch,
-                                 notes={}, note=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
+                                 notes={}, note=lambda cid, t: rc.notes.setdefault(cid, []).append(t),
+                                 partial=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
             try:
                 return await fn(rc), ctx, rc
             finally:

@@ -1,4 +1,4 @@
-"""seccheck command line: `validate`, `checks`, `lab` (the local test lab, B4), `evidence` (B5), `recon` (B6), `run` (B7), `tools` (B8) and `report` (B9)."""
+"""seccheck command line: `validate`, `checks`, `lab` (the local test lab, B4), `evidence` (B5), `recon` (B6), `run` (B7), `tools` (B8), `report` (B9), `config-review` (B15) and `retest` (B16)."""
 
 from __future__ import annotations
 
@@ -219,7 +219,7 @@ def run_cmd(
     login: bool = typer.Option(True, "--login/--no-login", help="Crawl again signed in as the first user test account"),
     prompt: bool = typer.Option(True, "--prompt/--no-prompt", help="Ask in the terminal about doubtful actions (on_doubtful: ask)"),
     nuclei: bool = typer.Option(True, "--nuclei/--no-nuclei", help="Run nuclei (Docker) for C1.2"),
-    report: bool = typer.Option(True, "--report/--no-report", help="Write report.md and report.json at the end"),
+    report: bool = typer.Option(True, "--report/--no-report", help="Write report.html, report.md and report.json at the end"),
     config_answers: Path | None = typer.Option(None, help="Owner's config review answers (see `seccheck config-review`)"),
     runs_dir: Path = typer.Option(Path("runs"), help="Where run folders are created"),
 ) -> None:
@@ -289,7 +289,79 @@ def run_cmd(
         typer.secho(f"run stopped early: {result.stopped}", fg=typer.colors.YELLOW)
     typer.secho(f"results: {ctx.run_dir / 'results.json'}", fg=typer.colors.GREEN)
     if report:
-        _write_report(ctx.run_dir, None, ("md", "json"), _redactor(scope, env))
+        _write_report(ctx.run_dir, None, None, _redactor(scope, env))
+
+
+@app.command("retest")
+def retest_cmd(
+    previous: str = typer.Argument(..., help="The earlier run: its folder, or its id, e.g. 20261217-101500-ab12cd"),
+    scope_file: Path = typer.Option(..., "--scope", help="Path to scope.yaml (authorization, accounts and limits are read again)"),
+    env_file: Path | None = typer.Option(None, help="KEY=VALUE file with test-account credentials, e.g. lab/.env.lab"),
+    browser: bool | None = typer.Option(None, "--browser/--no-browser", help="Recon in headless Chromium (default: as in the earlier run)"),
+    max_pages: int = typer.Option(60, help="Recon stops after this many pages (the logged-in crawl gets the same number again)"),
+    prompt: bool = typer.Option(True, "--prompt/--no-prompt", help="Ask in the terminal about doubtful actions (on_doubtful: ask)"),
+    nuclei: bool = typer.Option(True, "--nuclei/--no-nuclei", help="Run nuclei (Docker) if C1.2 is retested"),
+    runs_dir: Path = typer.Option(Path("runs"), help="Where run folders are created, and where a run id is looked up"),
+) -> None:
+    """Test an earlier run's findings again after a fix: fixed, still present, or could not be retested. Writes a new run and report."""
+    from seccheck.checks.base import ModuleRegistry, installed_modules
+    from seccheck.checks.nuclei import NucleiModule
+    from seccheck.models.retest import RetestStatus
+    from seccheck.orchestrator import RetestError, SiteMapMismatchError, load_previous, run_retest
+    from seccheck.recon import ReconLimits
+    from seccheck.safety import ConsoleApprover, NoApprover, SafetyContext
+
+    def fail(e: Exception) -> typer.Exit:
+        typer.secho(str(e), fg=typer.colors.RED, err=True)
+        return typer.Exit(1)
+
+    folder = Path(previous) if Path(previous).is_dir() else runs_dir / previous
+    try:
+        prev = load_previous(folder)
+    except RetestError as e:
+        raise fail(e) from None
+    scope, env = _scope_for_run(scope_file, env_file)
+    if prev.result.target.rstrip("/") != scope.target.rstrip("/"):
+        raise fail(ValueError(f"run {prev.result.run_id} tested {prev.result.target}, but {scope_file} is for {scope.target}"))
+    registry = ModuleRegistry([
+        NucleiModule(use_nuclei=False) if isinstance(m, NucleiModule) and not nuclei else m for m in installed_modules()])
+    interactive = prompt and scope.on_doubtful == "ask" and sys.stdin.isatty()
+
+    ctx = SafetyContext.create(scope, runs_dir=runs_dir)
+    ctx.kill.install_sigint()
+    typer.echo(f"run {ctx.run_id}: retest of {prev.result.run_id} on {scope.target} ({scope.environment.value}); "
+               f"to stop, press Ctrl+C or create {ctx.run_dir / 'STOP'}")
+    typer.echo(f"  {len(prev.findings)} finding(s) to retest with: {', '.join(sorted(prev.checks))}")
+    if scope.on_doubtful == "ask" and not interactive:
+        typer.secho("  doubtful actions will be skipped, and findings that need them can't be retested: nobody is at the terminal "
+                    "to approve them", fg=typer.colors.YELLOW)  # fmt: skip
+    try:
+        result = asyncio.run(run_retest(
+            ctx, prev, registry=registry, env=env, approver=ConsoleApprover() if interactive else NoApprover(),
+            browser=browser, limits=ReconLimits(max_pages=max_pages),
+        ))  # fmt: skip
+    except (RetestError, SiteMapMismatchError) as e:
+        raise fail(e) from None
+    finally:
+        ctx.close()
+
+    rt = result.retest
+    assert rt is not None
+    looks = {RetestStatus.FIXED: ("fixed", typer.colors.GREEN), RetestStatus.STILL_PRESENT: ("still present", typer.colors.RED),
+             RetestStatus.NOT_RETESTED: ("could not retest", typer.colors.YELLOW)}  # fmt: skip
+    red = _redactor(scope, env)
+    for item in rt.items:
+        label, colour = looks[item.status]
+        f = item.finding
+        typer.secho(f"  {label:<17} {f.id:<4} {f.severity.value:<8} {f.check_id:<6} {red.text(f.title)}", fg=colour)
+        if item.status is not RetestStatus.STILL_PRESENT:
+            typer.echo(f"  {'':<17} {red.text(item.reason)}")
+    for f in result.findings:
+        if f.id in rt.new_ids:
+            typer.secho(f"  {'new':<17} {f.id:<4} {f.severity.value:<8} {f.check_id:<6} {red.text(f.title)}", fg=typer.colors.YELLOW)
+    typer.secho(", ".join(f"{len(rt.by_status(s))} {looks[s][0]}" for s in RetestStatus) + f", {len(rt.new_ids)} new", bold=True)
+    typer.secho(f"results: {ctx.run_dir / 'results.json'}", fg=typer.colors.GREEN)
+    _write_report(ctx.run_dir, None, None, red)
 
 
 def _ask_config_review():  # noqa: ANN202
@@ -375,12 +447,12 @@ def _redactor(scope: Scope | None, env: dict[str, str]):
     return Redactor.for_scope(scope, env) if scope is not None else Redactor()
 
 
-def _write_report(run_dir: Path, out_dir: Path | None, formats: tuple[str, ...], redactor) -> bool:
+def _write_report(run_dir: Path, out_dir: Path | None, formats: tuple[str, ...] | None, redactor) -> bool:
     """Write the report; False if the audit log failed its integrity check (the report says so too)."""
-    from seccheck.report import ReportError, write_report
+    from seccheck.report import FORMATS, ReportError, write_report
 
     try:
-        rep, paths = write_report(run_dir, out_dir=out_dir, formats=formats, redactor=redactor)
+        rep, paths = write_report(run_dir, out_dir=out_dir, formats=formats or FORMATS, redactor=redactor)
     except ReportError as e:
         typer.secho(str(e), fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from None
@@ -402,12 +474,12 @@ def _write_report(run_dir: Path, out_dir: Path | None, formats: tuple[str, ...],
 @app.command("report")
 def report_cmd(
     run_dir: Path = typer.Argument(..., help="A run folder with results.json, e.g. runs/20261217-101500-ab12cd"),
-    fmt: str = typer.Option("md,json", "--format", help="Comma-separated: md, json"),
+    fmt: str = typer.Option("html,md,json", "--format", help="Comma-separated: html, md, json"),
     out: Path | None = typer.Option(None, help="Write the report here instead of into the run folder"),
     scope_file: Path | None = typer.Option(None, "--scope", help="scope.yaml, to also scrub its test-account credentials"),
     env_file: Path | None = typer.Option(None, help="KEY=VALUE file with those credentials, e.g. lab/.env.lab"),
 ) -> None:
-    """Write report.md / report.json for a finished run. Sends nothing. Exit code 1 if the audit log was tampered with."""
+    """Write report.html / report.md / report.json for a finished run. Sends nothing. Exit code 1 if the audit log was tampered with."""
     from seccheck.lab.setup import load_env_file
     from seccheck.report import FORMATS
 

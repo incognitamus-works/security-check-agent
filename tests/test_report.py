@@ -237,9 +237,9 @@ def test_missing_results(tmp_path):
 def test_write_report_files(ctx_factory, tmp_path):
     run_dir, _ = make_run(ctx_factory)
     rep, paths = write_report(run_dir)
-    assert sorted(p.name for p in paths) == ["report.json", "report.md"]
+    assert sorted(p.name for p in paths) == ["report.html", "report.json", "report.md"]
     data = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
-    assert data["schema_version"] == "1" and data["run_id"] == rep.run_id
+    assert data["schema_version"] == "2" and data["run_id"] == rep.run_id
     assert len(data["findings"]) == 2 and len(data["not_reproduced"]) == 1
     _, only = write_report(run_dir, out_dir=tmp_path / "out", formats=("md",))
     assert [p.name for p in only] == ["report.md"]

@@ -40,7 +40,8 @@ def drive(ctx_factory, site, sm, check, *, env=ENV, scope_kw=None):
         async with make_http_client(ctx, inner=httpx.MockTransport(wrapped)) as client:
             rc = SimpleNamespace(scope=ctx.scope, env=env, sitemap=sm, http=client, gate=HarmGate(ctx, APPROVE),
                                  evidence=SimpleNamespace(record_http=lambda *a, **k: "ev"), scratch={},
-                                 notes={}, note=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
+                                 notes={}, note=lambda cid, t: rc.notes.setdefault(cid, []).append(t),
+                                 partial=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
             return await DataExposureModule().run(check, rc), ctx, rc, seen
 
     return run(go())
@@ -125,7 +126,7 @@ def test_c8_1_verify_reproduces(ctx_factory):
         async with make_http_client(ctx, inner=httpx.MockTransport(shop)) as client:
             rc = SimpleNamespace(scope=ctx.scope, env=ENV, sitemap=api_map(), http=client, gate=HarmGate(ctx, APPROVE),
                                  evidence=SimpleNamespace(record_http=lambda *a, **k: "ev"), scratch={},
-                                 notes={}, note=lambda *a: None)  # fmt: skip
+                                 notes={}, note=lambda *a: None, partial=lambda *a: None)  # fmt: skip
             f = SimpleNamespace(url=finding.url, title=finding.title, tags=finding.tags)
             return await DataExposureModule().verify("C8.1", f, rc)
 

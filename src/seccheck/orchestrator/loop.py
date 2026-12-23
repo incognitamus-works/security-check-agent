@@ -28,7 +28,7 @@ of already-planned checks (``seccheck.orchestrator.advisor``).
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
 
 import httpx
@@ -78,6 +78,7 @@ class Orchestrator:
         chain_rules: tuple[ChainRule, ...] = RULES,
         transport: httpx.AsyncBaseTransport | None = None,
         config_review: ConfigReview | None = None,
+        only: Collection[str] | None = None,
     ):
         self.ctx = ctx
         self.registry = registry or ModuleRegistry()
@@ -89,6 +90,7 @@ class Orchestrator:
         self.chain_rules = chain_rules
         self._transport = transport  # tests only: a mock behind the guarded transport
         self.config_review = config_review or build_review(ctx.scope.config_review)
+        self.only = None if only is None else frozenset(only)  # a retest runs just these checks
         self._findings: list[Finding] = []
         self._outcomes: dict[str, CheckOutcome] = {}
         self._notes: list[str] = []
@@ -152,6 +154,10 @@ class Orchestrator:
         available = self.registry.available() | ORCHESTRATOR_CHECKS
         plan = plan_checks(ctx.scope, sm.facts(), available=available,
                            preconditions=self.registry.preconditions(), env=self.env)  # fmt: skip
+        if self.only is not None:
+            for cid in [c for c in plan.to_run if c not in self.only]:
+                plan.to_run.remove(cid)
+                plan.outcomes[cid] = CheckOutcome(check_id=cid, status=OutcomeStatus.DISABLED, reason="not part of this retest")
         self._outcomes.update(plan.outcomes)
         ctx.audit.event(ctx.run_id, "plan", tool=TOOL, detail={
             "to_run": plan.to_run, **{s.value: len(plan.by_status(s)) for s in OutcomeStatus if s is not OutcomeStatus.RAN},
@@ -225,6 +231,8 @@ class Orchestrator:
             self._outcome(cid, OutcomeStatus.RAN, reason + (f" | {notes}" if notes else ""), ids)
         else:
             self._outcome(cid, OutcomeStatus.RAN, notes or None, ids)
+        if cid in rc.unjudged:
+            self._outcomes[cid].incomplete = True
 
     def _drafts(self, module: CheckModule, drafts: object) -> list[FindingDraft]:
         if not isinstance(drafts, list) or not all(isinstance(d, FindingDraft) for d in drafts):
@@ -340,7 +348,7 @@ class Orchestrator:
 async def run_orchestrator(ctx: SafetyContext, sitemap: SiteMap | None = None, **kw: object) -> RunResult:
     """Run the whole loop for this context's run; ``kw`` goes to ``Orchestrator`` or, if unknown there, to recon."""
     own = {"registry", "env", "approver", "advisor", "check_timeout_s", "advisor_timeout_s", "chain_rules", "transport",
-           "config_review"}  # fmt: skip
+           "config_review", "only"}  # fmt: skip
     orch = Orchestrator(ctx, **{k: v for k, v in kw.items() if k in own})  # type: ignore[arg-type]
     recon_kw = {k: v for k, v in kw.items() if k not in own}
     if "transport" in kw and sitemap is None:

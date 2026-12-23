@@ -44,14 +44,14 @@ class NucleiModule(CheckModule):
     async def run(self, check_id: str, rc: RunContext) -> list[FindingDraft]:
         out = await self._headers(check_id, target(rc), rc)
         if not self.use_nuclei:
-            rc.note(check_id, "nuclei turned off for this run; version headers checked only")
+            rc.partial(check_id, "nuclei turned off for this run; version headers checked only")
             return out
         if reason := await dn.unavailable_reason():
-            rc.note(check_id, f"{reason}; version headers checked only")
+            rc.partial(check_id, f"{reason}; version headers checked only")
             return out
         results, err = await self._scan(rc, check_id, target(rc))
         if results is None:
-            rc.note(check_id, f"nuclei failed: {err}; version headers checked only")
+            rc.partial(check_id, f"nuclei failed: {err}; version headers checked only")
             return out
         rc.note(check_id, f"nuclei {dn.NUCLEI_VERSION}: {len(results)} result(s) from tech and CVE templates")
         return out + self._drafts(rc, check_id, results)

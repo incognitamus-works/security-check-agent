@@ -44,7 +44,8 @@ def drive(ctx_factory, sm, *, env=None):
         async with make_http_client(ctx, inner=httpx.MockTransport(lambda r: httpx.Response(404))) as client:
             rc = SimpleNamespace(scope=ctx.scope, env=env or {}, sitemap=sm, http=client,
                                  gate=HarmGate(ctx), evidence=SimpleNamespace(record_http=lambda *a, **k: "ev"),
-                                 scratch={}, notes={}, note=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
+                                 scratch={}, notes={}, note=lambda cid, t: rc.notes.setdefault(cid, []).append(t),
+                                 partial=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
             return await RequestForgeryModule().run("C7.2", rc), rc
 
     return run(go())

@@ -114,7 +114,7 @@ class MailTlsModule(ProbeModule):
         dmarc = await dns.query(f"_dmarc.{domain}", "TXT")
         mx = await dns.query(domain, "MX")
         if txt is None or dmarc is None:
-            rc.note(check_id, f"DNS lookups for {domain} failed; SPF/DMARC not judged")
+            rc.partial(check_id, f"DNS lookups for {domain} failed; SPF/DMARC not judged")
             return []
         spf = [t for t in txt if t.lower().startswith("v=spf1")]
         dmarc_rec = [t for t in dmarc if t.lower().startswith("v=dmarc1")]
@@ -217,7 +217,7 @@ class MailTlsModule(ProbeModule):
         except OutOfScopeError:
             return []
         if raw.error is not None:
-            rc.note(check_id, f"TLS handshake with {host}:{port} failed: {raw.error}")
+            rc.partial(check_id, f"TLS handshake with {host}:{port} failed: {raw.error}")
             return []
         out: list[FindingDraft] = []
         info = _cert_info(raw.cert_der)
@@ -250,7 +250,7 @@ class MailTlsModule(ProbeModule):
             res = await tls_handshake(rc.safety, host, port, check_id=check_id, verify=False,
                                       min_version=version, max_version=version)  # fmt: skip
             if res.local_error:
-                rc.note(check_id, f"{version.name} not tested: this Python's OpenSSL can't offer it")
+                rc.partial(check_id, f"{version.name} not tested: this Python's OpenSSL can't offer it")
             elif res.error is None:
                 out.append(_draft(
                     f"Server accepts {version.name.replace('v1_1', ' 1.1').replace('v1', ' 1.0')}", Severity.MEDIUM, url,

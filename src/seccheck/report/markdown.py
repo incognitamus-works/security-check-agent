@@ -12,13 +12,14 @@ from datetime import datetime
 
 from seccheck.models.config_review import ConfigReview, Rating
 from seccheck.models.findings import FindingSource, OutcomeStatus, VerificationStatus
+from seccheck.models.retest import RetestStatus
 from seccheck.report.build import SEVERITY_ORDER, Report, ReportFinding
 
 # Enough to stop emphasis, code, links/images (no "["), raw HTML (no "<") and table cells (no "|").
 # A bare URL in text may still be auto-linked by some viewers, but only to the address it shows.
 _MD_SPECIAL = re.compile(r"([\\`*_\[\]<>|~])")
 
-_STATUS_LABEL = {
+STATUS_LABEL = {
     OutcomeStatus.RAN: "ran",
     OutcomeStatus.NOT_APPLICABLE: "not applicable",
     OutcomeStatus.DISABLED: "disabled",
@@ -26,10 +27,17 @@ _STATUS_LABEL = {
     OutcomeStatus.SKIPPED: "skipped",
     OutcomeStatus.ERROR: "error",
 }
-_VERIFY_LABEL = {
+VERIFY_LABEL = {
     VerificationStatus.CONFIRMED: "confirmed (reproduced by a second request)",
     VerificationStatus.UNVERIFIED: "not yet verified",
     VerificationStatus.NOT_REPRODUCED: "did not reproduce",
+}
+
+
+RETEST_LABEL = {
+    RetestStatus.FIXED: "fixed",
+    RetestStatus.STILL_PRESENT: "still present",
+    RetestStatus.NOT_RETESTED: "could not be retested",
 }
 
 
@@ -53,11 +61,11 @@ def _code(s: str | None) -> str:
     return f"{fence}{pad}{s}{pad}{fence}"
 
 
-def _time(dt: datetime) -> str:
+def time_text(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
-def _duration(start: datetime, end: datetime) -> str:
+def duration(start: datetime, end: datetime) -> str:
     secs = int((end - start).total_seconds())
     m, s = divmod(max(secs, 0), 60)
     h, m = divmod(m, 60)
@@ -70,9 +78,12 @@ def _finding(f: ReportFinding, out: list[str], *, brief: bool = False) -> None:
     out.append("| | |")
     out.append("|---|---|")
     out.append(f"| Check | {f.check_id} {_t(f.check_title)} ({_t(f.category)}) |")
-    status = _VERIFY_LABEL[f.status]
+    status = VERIFY_LABEL[f.status]
     if f.verification_note:
         status += f": {_t(f.verification_note)}"
+    if f.score is not None:
+        why = f" ({', '.join(f.score.reasons)})" if f.score.reasons else ""
+        out.append(f"| Score | {f.score.value:.1f} of 10{why} |")
     out.append(f"| Status | {status} |")
     if f.url:
         out.append(f"| Where | {_code(f.url)} |")
@@ -142,9 +153,22 @@ def _config_review(cr: ConfigReview | None, out: list[str]) -> None:
         out.append("")
 
 
+def _retest(r: Report, out: list[str]) -> None:
+    rt = r.retest
+    if rt is None:
+        return
+    out += ["## Retest", "", _t(rt.intro), "", "| Result | Was | Severity then | Finding | Why |", "|---|---|---|---|---|"]
+    for i in rt.items:
+        why = _t(i.reason) + (f" (see {_t(i.now_id)})" if i.now_id else "")
+        out.append(f"| **{RETEST_LABEL[i.status]}** | {_t(i.id)} | {i.severity.value} | {i.check_id} {_t(i.title)} | {why} |")
+    out.append("")
+    if rt.new_ids:
+        out += [f"New in this run, found by the same checks: {_t(', '.join(rt.new_ids))}.", ""]
+
+
 def render_markdown(r: Report) -> str:
     out: list[str] = []
-    out.append(f"# Security check report: {_t(r.target)}")
+    out.append(f"# Security {'retest' if r.retest else 'check'} report: {_t(r.target)}")
     out.append("")
     out.append("> Authorized test. This report describes a security check that the site owner authorized in writing; "
                "it is meant to help them fix what it found. Handle it as confidential.")  # fmt: skip
@@ -154,11 +178,11 @@ def render_markdown(r: Report) -> str:
     out.append(f"| Target | {_code(r.target)} ({_t(r.environment)}) |")
     out.append(f"| Authorization | {_t(r.authorization)} |")
     out.append(f"| Run | {_code(r.run_id)} |")
-    out.append(f"| When | {_time(r.started_at)} to {_time(r.finished_at)} ({_duration(r.started_at, r.finished_at)}) |")
+    out.append(f"| When | {time_text(r.started_at)} to {time_text(r.finished_at)} ({duration(r.started_at, r.finished_at)}) |")
     out.append(f"| Requests sent | {r.requests_sent} |")
     if r.stopped:
         out.append(f"| Stopped early | {_t(r.stopped)} |")
-    out.append(f"| Generated | {_time(r.generated_at)} by {_t(r.generator)} |")
+    out.append(f"| Generated | {time_text(r.generated_at)} by {_t(r.generator)} |")
     out.append("")
 
     # -- summary
@@ -174,17 +198,22 @@ def render_markdown(r: Report) -> str:
             if c["confirmed"] or c["unverified"]:
                 out.append(f"| {s.value} | {c['confirmed']} | {c['unverified']} |")
         out.append("")
-        out.append("| ID | Severity | Status | Check | Finding |")
-        out.append("|---|---|---|---|---|")
+        out.append("| ID | Severity | Score | Status | Check | Finding |")
+        out.append("|---|---|---:|---|---|---|")
         for f in r.findings:
-            out.append(f"| {f.id} | {f.severity.value} | {f.status.value.replace('_', ' ')} | {f.check_id} | {_t(f.title)} |")
+            out.append(f"| {f.id} | {f.severity.value} | {f'{f.score.value:.1f}' if f.score else '-'} | {f.status.value.replace('_', ' ')} | {f.check_id} | {_t(f.title)} |")
         out.append("")
-    counts = ", ".join(f"{n} {_STATUS_LABEL[OutcomeStatus(s)]}" for s, n in r.summary.outcomes.items() if n)
+        out.append("Fix from the top down. The score orders findings within a severity; it is this tool's own ranking, not a CVSS "
+                   "score.")  # fmt: skip
+        out.append("")
+    counts = ", ".join(f"{n} {STATUS_LABEL[OutcomeStatus(s)]}" for s, n in r.summary.outcomes.items() if n)
     out.append(f"Checks: {counts}. Every check in the catalog is listed under [Check coverage](#check-coverage) with the reason it did or didn't run.")
     out.append("")
     if not r.audit.chain_ok:
         out.append("**Warning: the audit log failed its integrity check.** See [Audit log](#audit-log).")
         out.append("")
+
+    _retest(r, out)
 
     # -- findings
     out.append("## Findings")
@@ -263,7 +292,7 @@ def render_markdown(r: Report) -> str:
             detail = _t(row.reason)
             if row.finding_ids:
                 detail = ", ".join(row.finding_ids) + (f"; {detail}" if detail else "")
-            out.append(f"| {row.check_id} | {_t(row.title)} | {_STATUS_LABEL[row.status]} | {detail} |")
+            out.append(f"| {row.check_id} | {_t(row.title)} | {STATUS_LABEL[row.status]}{', incomplete' if row.incomplete else ''} | {detail} |")
         out.append("")
 
     # -- recon

@@ -313,7 +313,7 @@ class InputAbuseModule(CheckModule):
             return []
         resp = await self._post_form(rc, "C5.8", url, params)
         if resp is None:
-            rc.note("C5.8", "the message could not be sent (gate, scope or network); not assessed")
+            rc.partial("C5.8", "the message could not be sent (gate, scope or network); not assessed")
             return []
         ev = rc.evidence.record_http(resp, check_id="C5.8", label="message sent")
         out: list[FindingDraft] = []
@@ -345,9 +345,11 @@ class InputAbuseModule(CheckModule):
                 reproduction=(f"Submit {url} with a link in the message body", "The link arrives unfiltered"),
                 evidence_ids=(ev,), tags=("email_injection",),
             ))  # fmt: skip
-        if not out:
+        if not out and not fresh:
+            rc.partial("C5.8", "the message was sent, but no mail arrived within the timeout; not assessed")
+        elif not out:
             rc.note("C5.8", "the message was sent; no injected recipient arrived and the body link was not delivered "
-                            "unfiltered (or no mail arrived within the timeout)")  # fmt: skip
+                            "unfiltered")  # fmt: skip
         return out
 
     # -- C5.9 CSV / formula injection -------------------------------------------------------
@@ -397,14 +399,14 @@ class InputAbuseModule(CheckModule):
             return []
         resp = await self._post_form(rc, "C5.9", url, params)
         if resp is None:
-            rc.note("C5.9", "the value could not be stored (gate, scope or network); not assessed")
+            rc.partial("C5.9", "the value could not be stored (gate, scope or network); not assessed")
             return []
         dump = await fetch(rc, "C5.9", export)
         if dump is None:
-            rc.note("C5.9", "the export could not be downloaded; not assessed")
+            rc.partial("C5.9", "the export could not be downloaded; not assessed")
             return []
         if token not in dump.text:
-            rc.note("C5.9", "the stored value did not appear in the downloaded export, so input and export could not "
+            rc.partial("C5.9", "the stored value did not appear in the downloaded export, so input and export could not "
                             "be correlated; not assessed")  # fmt: skip
             return []
         ev = rc.evidence.record_http(dump, check_id="C5.9", label="export download")
@@ -541,7 +543,7 @@ class InputAbuseModule(CheckModule):
             return []
         resp = await self._post_form(rc, "C8.7", url, params)
         if resp is None:
-            rc.note("C8.7", "the content could not be posted (gate, scope or network); not assessed")
+            rc.partial("C8.7", "the content could not be posted (gate, scope or network); not assessed")
             return []
         ev = rc.evidence.record_http(resp, check_id="C8.7", label="content posted")
         where = page if page and page.startswith(("http://", "https://")) else origin(rc.scope.target) + "/"
@@ -562,7 +564,7 @@ class InputAbuseModule(CheckModule):
         if _MODERATION_HINT.search(resp.text):
             rc.note("C8.7", "posted content is held for moderation or approval before it appears")
             return []
-        rc.note("C8.7", "could not confirm the posted content appears publicly on the page checked; not assessed")
+        rc.partial("C8.7", "could not confirm the posted content appears publicly on the page checked; not assessed")
         return []
 
     async def _post_form(self, rc, check_id, url, params):  # noqa: ANN001

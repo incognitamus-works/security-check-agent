@@ -29,7 +29,8 @@ def drive(ctx_factory, site, sm, check, *, approver=APPROVE, env=ENV):
         async with make_http_client(ctx, inner=httpx.MockTransport(site)) as client:
             rc = SimpleNamespace(scope=ctx.scope, env=env, sitemap=sm, http=client, gate=HarmGate(ctx, approver),
                                  evidence=SimpleNamespace(record_http=lambda *a, **k: "ev"), scratch={},
-                                 notes={}, note=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
+                                 notes={}, note=lambda cid, t: rc.notes.setdefault(cid, []).append(t),
+                                 partial=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
             return await AccessControlModule().run(check, rc), ctx, rc
 
     return run(go())

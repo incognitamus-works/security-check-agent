@@ -126,11 +126,11 @@ class AccountModule(CheckModule):
             try:
                 probe = await prepare_login(rc, "C2.13", candidates[0])
             except LoginUnavailableError as e:
-                rc.note("C2.13", f"{e.detail}; default-account check not run")
+                rc.partial("C2.13", f"{e.detail}; default-account check not run")
                 return []
             url = probe.url
             if looks_destructive(url):
-                rc.note("C2.13", "the login posts to a destructive-looking URL; default-account check not run")
+                rc.partial("C2.13", "the login posts to a destructive-looking URL; default-account check not run")
                 return []
             intent = ActionIntent(
                 check_id="C2.13", method="POST", url=url,
@@ -205,14 +205,14 @@ class AccountModule(CheckModule):
         with isolated_jar(rc):
             s = await login_isolated(rc, cred, "C2.11")
             if not s.authenticated:
-                rc.note("C2.11", f"could not log in the test account ({s.detail or 'no session'}); not assessed")
+                rc.partial("C2.11", f"could not log in the test account ({s.detail or 'no session'}); not assessed")
                 return []
             # "Change" the password to the value it already has, with no current-password field. Nothing
             # really changes, so this is safe even though it is a write. If re-auth were enforced, the
             # missing current password would make the server refuse it.
             resp = await self._send_change(rc, method, url, s, cred.password)
             if resp is None:
-                rc.note("C2.11", "the password-change request could not be sent (gate, scope or network)")
+                rc.partial("C2.11", "the password-change request could not be sent (gate, scope or network)")
                 return []
             if resp.status_code >= 400:
                 rc.note("C2.11", f"the password-change endpoint refused the request without the current password "
@@ -309,13 +309,13 @@ class AccountModule(CheckModule):
             host = ATTACKER_HOST if i == 0 else None  # forge the Host once, to test reset-link poisoning
             resp = await self._trigger_reset(rc, url, account, host)
             if resp is None:
-                rc.note("C2.4", "a reset request could not be sent (gate, scope or network); not fully assessed")
+                rc.partial("C2.4", "a reset request could not be sent (gate, scope or network); not fully assessed")
                 break
             evidence.append(rc.evidence.record_http(resp, check_id="C2.4", label=f"reset request {i + 1}"))
             fresh = [m for m in await inbox.wait_for(account.username, count=len(before) + 1, timeout=20)
                      if m.id not in before]  # fmt: skip
             if not fresh:
-                rc.note("C2.4", "no reset email arrived in the test inbox within the timeout; not fully assessed")
+                rc.partial("C2.4", "no reset email arrived in the test inbox within the timeout; not fully assessed")
                 break
             body = await inbox.body(fresh[-1].id)
             link = next((u for u in _URL_IN_TEXT.findall(body) if "reset" in u.lower() or _TOKEN_IN_URL.search(u)), "")
@@ -479,7 +479,7 @@ class AccountModule(CheckModule):
             rc.note("C2.5", f"the OTP verify step began refusing attempts (status {sorted(set(statuses))}) within "
                             f"{len(statuses)} tries")  # fmt: skip
         elif not statuses:
-            rc.note("C2.5", "no OTP attempt completed; the second factor was not assessed")
+            rc.partial("C2.5", "no OTP attempt completed; the second factor was not assessed")
         return out
 
     @staticmethod

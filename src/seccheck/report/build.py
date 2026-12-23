@@ -1,4 +1,4 @@
-"""Basic reporter (A6), build step B9: one run folder -> a ``Report`` (saved as report.json, rendered as report.md).
+"""Reporter (A6): one run folder -> a ``Report`` (saved as report.json, rendered as report.html and report.md).
 
 Inputs are what the run left behind: ``results.json`` (B7), ``evidence.sqlite``
 (B5) and ``audit.sqlite`` (B1). The reporter sends nothing over the network and
@@ -13,9 +13,12 @@ escapes it, so site content can't add links, images or HTML to the report.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections import Counter
+from collections.abc import Iterable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -27,10 +30,12 @@ from seccheck.evidence.redact import Redactor
 from seccheck.models.checks import CATALOG, CATEGORIES
 from seccheck.models.config_review import ConfigReview, Rating
 from seccheck.models.findings import Finding, OutcomeStatus, Severity, VerificationStatus
+from seccheck.models.retest import Retest, RetestStatus
 from seccheck.models.run import PurchaseRow, ReconSummary, RunResult
+from seccheck.report.score import Score, score
 from seccheck.safety.audit import AuditHead, verify_audit_chain
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"  # 2 (B16): score, retest, incomplete
 
 SEVERITY_ORDER: tuple[Severity, ...] = (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO)
 _STATUS_ORDER = {VerificationStatus.CONFIRMED: 0, VerificationStatus.UNVERIFIED: 1, VerificationStatus.NOT_REPRODUCED: 2}
@@ -58,6 +63,7 @@ class ReportFinding(BaseModel):
     category: str
     title: str
     severity: Severity
+    score: Score | None = None  # None: did not reproduce
     status: VerificationStatus
     source: str
     url: str | None
@@ -80,6 +86,7 @@ class CoverageRow(BaseModel):
     status: OutcomeStatus
     reason: str | None
     finding_ids: list[str]
+    incomplete: bool = False
 
 
 class CoverageCategory(BaseModel):
@@ -117,6 +124,32 @@ class AuditSummary(BaseModel):
     problems: list[str] = Field(default_factory=list)
 
 
+class ReportRetestItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str  # the finding's id in the earlier run
+    from_run: str
+    check_id: str
+    title: str
+    severity: Severity
+    url: str | None
+    status: RetestStatus
+    reason: str
+    now_id: str | None
+
+
+class ReportRetest(BaseModel):
+    """What became of an earlier run's findings (B16)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    of_run: str
+    intro: str
+    counts: dict[str, int]
+    items: list[ReportRetestItem]  # still present first, then not retested, then fixed; most severe first
+    new_ids: list[str]
+
+
 class Summary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -147,6 +180,7 @@ class Report(BaseModel):
     skipped_actions: list[ReportSkip]
     purchases: list[PurchaseRow] = Field(default_factory=list)  # R7.5 reconciliation, one row per order
     config_review: ConfigReview | None = None  # section 7, owner-reported
+    retest: ReportRetest | None = None  # only for `seccheck retest` runs
     coverage: list[CoverageCategory]
     recon: ReconSummary
     notes: list[str]
@@ -206,6 +240,83 @@ def _load_evidence(run_dir: Path) -> dict[str, EvidenceRef]:
     return out
 
 
+# How much of one body goes into the HTML report; the store keeps up to 64k.
+HTML_BODY_CHARS = 4000
+HTML_MAX_PNG = 3 * 1024 * 1024
+
+
+@dataclass
+class EvidenceBody:
+    """One evidence record in full, for the HTML report. Not part of report.json."""
+
+    id: str
+    summary: str
+    parts: list[tuple[str, str]] = field(default_factory=list)  # (heading, text)
+    png: bytes | None = None
+    problem: str = ""
+
+
+def _message(first: str, msg: dict[str, Any]) -> str:
+    lines = [first, *(f"{h[0]}: {h[1]}" for h in msg.get("headers") or [] if len(h) == 2)]
+    body = msg.get("body") or {}
+    if text := body.get("text"):
+        cut = len(text) > HTML_BODY_CHARS
+        lines += ["", text[:HTML_BODY_CHARS] + (f"\n[cut here: {len(text) - HTML_BODY_CHARS} more characters]" if cut else "")]
+    elif body.get("omitted"):
+        lines += ["", f"[{body['omitted']}]"]
+    return "\n".join(lines)
+
+
+def evidence_bodies(run_dir: str | Path, ids: Iterable[str], redactor: Redactor) -> dict[str, EvidenceBody]:
+    """The evidence records in ``ids`` (those that exist), redacted once more, in the store's order."""
+    run_dir = Path(run_dir)
+    db_path = run_dir / "evidence.sqlite"
+    wanted = {i for i in ids if i[1:].isdigit()}
+    if not wanted or not db_path.exists():
+        return {}
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        rows = [r for r in db.execute("SELECT id, kind, label, data, sha256 FROM evidence ORDER BY id") if f"E{r[0]}" in wanted]
+    finally:
+        db.close()
+    out: dict[str, EvidenceBody] = {}
+    for n, kind, label, raw, sha in rows:
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            continue
+        b = out[f"E{n}"] = EvidenceBody(f"E{n}", redactor.text(_evidence_summary(kind, label, data)))
+        parts: list[tuple[str, str]] = []
+        if kind == "http":
+            for pair in [*(data.get("redirects") or []), data]:
+                req, resp = pair.get("request") or {}, pair.get("response")
+                parts.append(("Request", _message(f"{req.get('method', '?')} {req.get('url', '?')}", req)))
+                if resp:
+                    parts.append(("Response", _message(f"{resp.get('http_version', 'HTTP')} {resp.get('status', '?')} {resp.get('reason', '')}", resp)))
+            if data.get("error"):
+                parts.append(("Error", str(data["error"])))
+        elif kind == "note":
+            parts.append(("Note", str(data.get("text", ""))[:HTML_BODY_CHARS]))
+            if data.get("fields"):
+                parts.append(("Details", json.dumps(data["fields"], indent=1, ensure_ascii=False)[:HTML_BODY_CHARS]))
+        elif kind == "timing":
+            samples = data.get("samples_ms") or {}
+            parts.append(("Milliseconds", "\n".join(f"{k}: {', '.join(f'{x:.0f}' for x in v[:100])}" for k, v in samples.items())))
+        elif kind == "screenshot":
+            file = run_dir / "evidence" / f"E{n}.png"
+            png = file.read_bytes() if file.is_file() and file.stat().st_size <= HTML_MAX_PNG else None
+            if png is None:
+                b.problem = "The screenshot is missing or too large to include."
+            elif hashlib.sha256(png).hexdigest() != sha:
+                b.problem = "The screenshot file was changed after the run, so it is left out."
+            else:
+                b.png = png
+        b.parts = [(head, redactor.text(text)) for head, text in parts]
+    return out
+
+
 # -- audit ------------------------------------------------------------------------------------
 
 
@@ -231,7 +342,7 @@ def _audit_summary(run_dir: Path, result: RunResult) -> AuditSummary:
 # -- building -----------------------------------------------------------------------------------
 
 
-def _finding(f: Finding, red: Redactor, evidence: dict[str, EvidenceRef]) -> ReportFinding:
+def _finding(f: Finding, red: Redactor, evidence: dict[str, EvidenceRef], chained: set[str]) -> ReportFinding:
     meta = CATALOG[f.check_id]
     refs = [
         evidence.get(e) or EvidenceRef(id=e, summary="not found in the evidence store")
@@ -239,7 +350,8 @@ def _finding(f: Finding, red: Redactor, evidence: dict[str, EvidenceRef]) -> Rep
     ]  # fmt: skip
     return ReportFinding(
         id=f.id, check_id=f.check_id, check_title=meta.title, category=CATEGORIES[meta.category],
-        title=red.text(f.title), severity=f.severity, status=f.status, source=f.source.value,
+        title=red.text(f.title), severity=f.severity, status=f.status,
+        score=None if f.status is VerificationStatus.NOT_REPRODUCED else score(f, chained), source=f.source.value,
         url=red.url(f.url) if f.url else None, description=red.text(f.description),
         business_impact=red.text(f.business_impact), reproduction=[red.text(s) for s in f.reproduction],
         recommendation=red.text(f.recommendation),
@@ -249,13 +361,38 @@ def _finding(f: Finding, red: Redactor, evidence: dict[str, EvidenceRef]) -> Rep
     )  # fmt: skip
 
 
-def _sort_key(f: ReportFinding) -> tuple[int, int, int]:
+def _sort_key(f: ReportFinding) -> tuple[int, float, int, int]:
     num = int(f.id[1:]) if f.id[1:].isdigit() else 0
-    return SEVERITY_ORDER.index(f.severity), _STATUS_ORDER[f.status], num
+    return SEVERITY_ORDER.index(f.severity), -(f.score.value if f.score else 0), _STATUS_ORDER[f.status], num
 
 
 def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _retest_verdict(rt: Retest) -> str:
+    fixed, open_, unknown = (len(rt.by_status(s)) for s in (
+        RetestStatus.FIXED, RetestStatus.STILL_PRESENT, RetestStatus.NOT_RETESTED))  # fmt: skip
+    text = f"Retest of run {rt.of_run}: of {_plural(len(rt.items), 'finding')}, {fixed} fixed, {open_} still present"
+    text += f", {unknown} could not be retested." if unknown else "."
+    if rt.new_ids:
+        text += f" {_plural(len(rt.new_ids), 'new finding')} came up."
+    return text + " "
+
+
+def _retest(rt: Retest, red: Redactor) -> ReportRetest:
+    order = (RetestStatus.STILL_PRESENT, RetestStatus.NOT_RETESTED, RetestStatus.FIXED)
+    items = sorted(rt.items, key=lambda i: (order.index(i.status), SEVERITY_ORDER.index(i.finding.severity)))
+    return ReportRetest(
+        of_run=rt.of_run, counts={s.value: len(rt.by_status(s)) for s in RetestStatus}, new_ids=rt.new_ids,
+        intro=f"Run {rt.of_run} finished on {rt.of_finished_at:%Y-%m-%d}. Only the checks behind its findings ran again, so "
+              "this is not a new full check of the site. \"Fixed\" means the same test ran again and no longer finds the "
+              "problem; \"could not be retested\" is not a pass.",
+        items=[ReportRetestItem(
+            id=i.finding.id, from_run=i.from_run, check_id=i.finding.check_id, title=red.text(i.finding.title),
+            severity=i.finding.severity, url=red.url(i.finding.url) if i.finding.url else None, status=i.status,
+            reason=red.text(i.reason), now_id=i.now_id) for i in items],
+    )  # fmt: skip
 
 
 def _verdict(findings: list[ReportFinding], not_reproduced: int, result: RunResult) -> str:
@@ -273,6 +410,9 @@ def _verdict(findings: list[ReportFinding], not_reproduced: int, result: RunResu
         if unverified:
             detail.append(f"{unverified} not yet verified")
         text += ": " + ", ".join(detail) + "."
+    if result.retest:
+        text = _retest_verdict(result.retest) + ("Open now: " + text if findings else "")
+        text = text.strip()
     if not_reproduced:
         one = not_reproduced == 1
         text += (f" {_plural(not_reproduced, 'more result')} did not reproduce and {'is' if one else 'are'} listed"
@@ -307,7 +447,8 @@ def build_report(run_dir: str | Path, *, redactor: Redactor | None = None) -> Re
 
     red = redactor or Redactor()
     evidence = _load_evidence(run_dir)
-    all_findings = sorted((_finding(f, red, evidence) for f in result.findings), key=_sort_key)
+    chained = {i for f in result.findings for i in f.chained_from}
+    all_findings = sorted((_finding(f, red, evidence, chained) for f in result.findings), key=_sort_key)
     findings = [f for f in all_findings if f.status is not VerificationStatus.NOT_REPRODUCED]
     not_reproduced = [f for f in all_findings if f.status is VerificationStatus.NOT_REPRODUCED]
 
@@ -323,7 +464,8 @@ def build_report(run_dir: str | Path, *, redactor: Redactor | None = None) -> Re
     for cat, name in CATEGORIES.items():
         rows = [
             CoverageRow(check_id=o.check_id, title=CATALOG[o.check_id].title, status=o.status,
-                        reason=red.text(o.reason) if o.reason else None, finding_ids=list(o.finding_ids))
+                        reason=red.text(o.reason) if o.reason else None, finding_ids=list(o.finding_ids),
+                        incomplete=o.incomplete)
             for o in result.outcomes if CATALOG[o.check_id].category == cat
         ]  # fmt: skip
         coverage.append(CoverageCategory(category=cat, name=name, checks=rows))
@@ -349,6 +491,7 @@ def build_report(run_dir: str | Path, *, redactor: Redactor | None = None) -> Re
         ),
         findings=findings, not_reproduced=not_reproduced, skipped_actions=skips, coverage=coverage, recon=recon,
         config_review=_config_review(result.config_review, red) if result.config_review else None,
+        retest=_retest(result.retest, red) if result.retest else None,
         purchases=[p.model_copy(update={"what": red.text(p.what), "site_ref": red.text(p.site_ref) if p.site_ref else None,
                                         "problems": [red.text(x) for x in p.problems], "note": red.text(p.note)})
                    for p in result.purchases],
