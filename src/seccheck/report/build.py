@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from seccheck import __version__
 from seccheck.evidence.redact import Redactor
 from seccheck.models.checks import CATALOG, CATEGORIES
+from seccheck.models.config_review import ConfigReview, Rating
 from seccheck.models.findings import Finding, OutcomeStatus, Severity, VerificationStatus
 from seccheck.models.run import PurchaseRow, ReconSummary, RunResult
 from seccheck.safety.audit import AuditHead, verify_audit_chain
@@ -145,6 +146,7 @@ class Report(BaseModel):
     not_reproduced: list[ReportFinding]  # likely false positives, kept for transparency
     skipped_actions: list[ReportSkip]
     purchases: list[PurchaseRow] = Field(default_factory=list)  # R7.5 reconciliation, one row per order
+    config_review: ConfigReview | None = None  # section 7, owner-reported
     coverage: list[CoverageCategory]
     recon: ReconSummary
     notes: list[str]
@@ -280,7 +282,15 @@ def _verdict(findings: list[ReportFinding], not_reproduced: int, result: RunResu
     owner = [p for p in result.purchases if p.needs_owner]
     if owner:
         text += f" {_plural(len(owner), 'order')} could not be refunded in full: see Purchases and refunds."
+    gaps = result.config_review.by_rating(Rating.GAP) if result.config_review else []
+    if gaps:
+        text += f" Separately, the owner's own answers show {_plural(len(gaps), 'gap')}: see Config review."
     return text
+
+
+def _config_review(cr: ConfigReview, red: Redactor) -> ConfigReview:
+    return cr.model_copy(update={"answered_by": red.text(cr.answered_by), "items": [
+        i.model_copy(update={"note": red.text(i.note), "looked_at": red.text(i.looked_at)}) for i in cr.items]})
 
 
 def build_report(run_dir: str | Path, *, redactor: Redactor | None = None) -> Report:
@@ -338,6 +348,7 @@ def build_report(run_dir: str | Path, *, redactor: Redactor | None = None) -> Re
             highest=findings[0].severity if findings else None,
         ),
         findings=findings, not_reproduced=not_reproduced, skipped_actions=skips, coverage=coverage, recon=recon,
+        config_review=_config_review(result.config_review, red) if result.config_review else None,
         purchases=[p.model_copy(update={"what": red.text(p.what), "site_ref": red.text(p.site_ref) if p.site_ref else None,
                                         "problems": [red.text(x) for x in p.problems], "note": red.text(p.note)})
                    for p in result.purchases],

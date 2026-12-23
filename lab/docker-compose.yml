@@ -43,6 +43,13 @@ services:
     ports: ["127.0.0.1:8099:8000"]
     restart: unless-stopped
 
+  chatbot:
+    image: python:3.12-slim
+    command: ["python", "/app/chatbot.py", "--host", "0.0.0.0", "--port", "8000"]
+    volumes: ["../src/seccheck/lab/chatbot.py:/app/chatbot.py:ro"]
+    ports: ["127.0.0.1:4290:8000"]
+    restart: unless-stopped
+
   mailpit:
     image: axllent/mailpit:v1.21
     ports:

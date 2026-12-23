@@ -9,6 +9,7 @@ on **127.0.0.1 only**.
 | OWASP Juice Shop | http://127.0.0.1:3000 | Main target: login, basket, coupons, API, access control |
 | DVWA | http://127.0.0.1:4280 | Classic injection / upload / CSRF target (C5, C6) |
 | Callback server | http://127.0.0.1:8099 (targets use `http://callback:8000`) | Blind checks, e.g. SSRF (C5.4) |
+| Lab chatbot | http://127.0.0.1:4290 | Scripted support bot with every C10 weakness (no real AI model) |
 | Mailpit | http://127.0.0.1:8025 (SMTP `mailpit:1025`) | Test inbox: password reset (C2.4), email bombing (C6.5) |
 
 ```powershell
@@ -24,7 +25,7 @@ passwords; DVWA's are its built-in accounts (gordonb, pablo, admin). DVWA runs a
 default, "impossible", has nothing to find. Re-running
 reuses the existing passwords.
 
-Scope files: [`scope.juiceshop.yaml`](scope.juiceshop.yaml), [`scope.dvwa.yaml`](scope.dvwa.yaml).
+Scope files: [`scope.juiceshop.yaml`](scope.juiceshop.yaml), [`scope.dvwa.yaml`](scope.dvwa.yaml), [`scope.chatbot.yaml`](scope.chatbot.yaml).
 Tests marked `lab` run against the live lab and are skipped when it's down.
 
 **Don't expose these.** They are vulnerable on purpose. Keep the `127.0.0.1:`

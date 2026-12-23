@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from seccheck.models.checks import CATALOG, ProdMode
@@ -234,6 +234,8 @@ def plan_checks(
     pre = {**DEFAULT_PRECONDITIONS, **(preconditions or {})}
     installed = set(CATALOG) if available is None else set(available)
     selected = scope.checks.selected()
+    if scope.chatbot is not None:  # the owner says there is one, even if recon could not see it
+        facts = replace(facts, features=facts.features | {Feature.CHATBOT})
     users, admins = usable_accounts(scope, env)
     plan = CheckPlan()
 
