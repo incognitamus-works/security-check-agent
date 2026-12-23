@@ -1,0 +1,571 @@
+{
+ "runs": [
+  {
+   "target": "dvwa",
+   "version": "0.0.1",
+   "commit": "8dee8f9",
+   "label": "B17",
+   "run_id": "20261223-175919-6f3f15",
+   "date": "2026-12-23T17:59:20.354711Z",
+   "minutes": 6.1,
+   "requests": 3045,
+   "logged_in": true,
+   "findings": [
+    {
+     "check": "C1.2",
+     "title": "Response headers reveal software versions",
+     "path": "/",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.2",
+     "title": "Technologies detected",
+     "path": "/",
+     "severity": "info",
+     "status": "unverified"
+    },
+    {
+     "check": "C1.4",
+     "title": "Older API version still answers: /vulnerabilities/api/v1/user",
+     "path": "/vulnerabilities/api/v1/user",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C2.1",
+     "title": "Login endpoint does not throttle repeated failed attempts",
+     "path": "/login.php",
+     "severity": "high",
+     "status": "unverified"
+    },
+    {
+     "check": "C2.6",
+     "title": "Session cookie 'PHPSESSID' is missing protective flags",
+     "path": "/login.php",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C2.13",
+     "title": "A default/demo account is still active (a username login)",
+     "path": "/login.php",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C5.1",
+     "title": "Database error from a quote in a parameter (SQL injection): /vulnerabilities/sqli/ (id)",
+     "path": "/vulnerabilities/sqli/",
+     "severity": "critical",
+     "status": "confirmed"
+    },
+    {
+     "check": "C5.2",
+     "title": "Parameter reflected into HTML without encoding (reflected XSS): /vulnerabilities/xss_r/ (name)",
+     "path": "/vulnerabilities/xss_r/",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C5.3",
+     "title": "Shell arithmetic evaluated from a parameter (command injection): /vulnerabilities/exec/ (ip)",
+     "path": "/vulnerabilities/exec/",
+     "severity": "critical",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.2",
+     "title": "State-changing form has no CSRF protection (POST /vulnerabilities/exec/)",
+     "path": "/vulnerabilities/exec/",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.2",
+     "title": "State-changing form has no CSRF protection (POST /vulnerabilities/upload/)",
+     "path": "/vulnerabilities/upload/",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.2",
+     "title": "State-changing form has no CSRF protection (POST /vulnerabilities/captcha/)",
+     "path": "/vulnerabilities/captcha/",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.2",
+     "title": "State-changing form has no CSRF protection (POST /vulnerabilities/weak_id/)",
+     "path": "/vulnerabilities/weak_id/",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.2",
+     "title": "State-changing form has no CSRF protection (POST /vulnerabilities/xss_s/)",
+     "path": "/vulnerabilities/xss_s/",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.4",
+     "title": "CORS allows every origin (Access-Control-Allow-Origin: *)",
+     "path": "/vulnerabilities/api/v2/user/",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C5.5",
+     "title": "Parameter reads a file outside the web root (path traversal): /vulnerabilities/fi/ (page)",
+     "path": "/vulnerabilities/fi/",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C5.6",
+     "title": "Uploaded file is served as active content (unrestricted file upload)",
+     "path": "/vulnerabilities/upload/",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.1",
+     "title": "Missing Content-Security-Policy header",
+     "path": "/",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.1",
+     "title": "Missing X-Content-Type-Options: nosniff",
+     "path": "/",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.1",
+     "title": "Missing Referrer-Policy header",
+     "path": "/",
+     "severity": "info",
+     "status": "confirmed"
+    },
+    {
+     "check": "C8.6",
+     "title": "Staging site is indexable by search engines",
+     "path": "/",
+     "severity": "low",
+     "status": "unverified"
+    },
+    {
+     "check": "C7.3",
+     "title": "Page can be framed by other sites (clickjacking)",
+     "path": "/",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C8.3",
+     "title": "Session theft: script injection and session cookies readable by scripts",
+     "path": "/",
+     "severity": "high",
+     "status": "confirmed"
+    }
+   ],
+   "not_run": {
+    "C1.6": "no check module installed for it yet",
+    "C1.7": "no check module installed for it yet",
+    "C1.8": "every allowed host is this machine (loopback); exposure to the internet is judged on the deployed site",
+    "C2.4": "needs a password-reset flow; recon found none",
+    "C2.5": "needs 2FA / one-time codes; recon found none",
+    "C2.7": "no check module installed for it yet",
+    "C2.8": "needs OAuth / SSO sign-in; recon found none",
+    "C2.9": "no check module installed for it yet",
+    "C2.10": "needs JWTs; recon found none",
+    "C2.11": "recon found no [REDACTED:secret#35eff245]-change endpoint to test",
+    "C2.12": "no check module installed for it yet",
+    "C2.14": "no check module installed for it yet",
+    "C3.5": "needs a multi-step flow (onboarding, KYC, approvals); recon found none",
+    "C3.6": "needs share links, invoices or other per-user documents or a checkout flow or exports (CSV, PDF, reports); recon found none",
+    "C4.0": "needs a checkout flow; recon found none",
+    "C4.1": "needs a checkout flow; recon found none",
+    "C4.2": "needs a checkout flow; recon found none",
+    "C4.3": "needs a checkout flow and coupons or discount codes; recon found none",
+    "C4.4": "needs coupons or discount codes or gift cards or vouchers or loyalty points, store credit or a wallet or refunds or cancellations; recon found none",
+    "C4.5": "needs a checkout flow; recon found none",
+    "C4.6": "needs a checkout flow; recon found none",
+    "C4.7": "needs refunds or cancellations; recon found none",
+    "C4.8": "needs free trials or referrals; recon found none",
+    "C4.9": "needs a checkout flow; recon found none",
+    "C4.10": "needs a checkout flow; recon found none",
+    "C4.11": "needs a checkout flow; recon found none",
+    "C4.12": "needs gift cards or vouchers; recon found none",
+    "C4.13": "needs loyalty points, store credit or a wallet; recon found none",
+    "C4.14": "needs a checkout flow; recon found none",
+    "C4.15": "needs subscriptions; recon found none",
+    "C5.4": "turned off in scope.yaml (checks)",
+    "C5.7": "turned off in scope.yaml (checks)",
+    "C5.8": "needs features that send email or SMS (invite, share, contact, send code); recon found none",
+    "C5.9": "needs exports (CSV, PDF, reports); recon found none",
+    "C6.1": "recon found no expensive GET endpoint (search, export or report) to probe",
+    "C6.2": "recon found no GET endpoint with a page-size parameter (limit, per_page ...)",
+    "C6.3": "recon found no POST JSON endpoint to test for a payload-size limit",
+    "C6.4": "no check module installed for it yet",
+    "C6.5": "needs features that send email or SMS (invite, share, contact, send code); recon found none",
+    "C6.8": "no check module installed for it yet",
+    "C7.7": "no check module installed for it yet",
+    "C8.2": "needs share links, invoices or other per-user documents or exports (CSV, PDF, reports); recon found none",
+    "C8.4": "the target is this machine (loopback); judged on the deployed site",
+    "C8.5": "the target is this machine (loopback); judged on the deployed site",
+    "C8.8": "needs account deletion or data export; recon found none",
+    "C9.1": "no supported platform detected (magento, shopify, woocommerce, wordpress)",
+    "C9.2": "needs a GraphQL endpoint; recon found none",
+    "C9.3": "needs WebSockets; recon found none",
+    "C10.1": "turned off in scope.yaml (checks)",
+    "C10.2": "turned off in scope.yaml (checks)",
+    "C10.3": "turned off in scope.yaml (checks)",
+    "C10.4": "turned off in scope.yaml (checks)",
+    "C10.5": "turned off in scope.yaml (checks)",
+    "C10.6": "turned off in scope.yaml (checks)",
+    "C10.7": "turned off in scope.yaml (checks)"
+   },
+   "errors": {},
+   "features": [
+    "API",
+    "FILE_UPLOAD",
+    "FORMS",
+    "LOGIN",
+    "REGISTRATION",
+    "USER_CONTENT"
+   ]
+  },
+  {
+   "target": "juiceshop",
+   "version": "0.0.1",
+   "commit": "8dee8f9",
+   "label": "B17",
+   "run_id": "20261223-175919-f532f3",
+   "date": "2026-12-23T17:59:20.411609Z",
+   "minutes": 10.1,
+   "requests": 3468,
+   "logged_in": true,
+   "findings": [
+    {
+     "check": "C1.1",
+     "title": "Debug or monitoring page is public: /metrics",
+     "path": "/metrics",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.1",
+     "title": "API documentation is public: /api-docs/",
+     "path": "/api-docs/",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.1",
+     "title": "Directory listing is on: /ftp",
+     "path": "/ftp",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.1",
+     "title": "Directory listing is on: /support/logs",
+     "path": "/support/logs",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.1",
+     "title": "Directory listing is on: /encryptionkeys",
+     "path": "/encryptionkeys",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.2",
+     "title": "Technologies detected",
+     "path": "/",
+     "severity": "info",
+     "status": "unverified"
+    },
+    {
+     "check": "C1.4",
+     "title": "Path hidden in robots.txt is reachable: /ftp",
+     "path": "/ftp",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C2.1",
+     "title": "Login endpoint does not throttle repeated failed attempts",
+     "path": "/rest/user/login",
+     "severity": "high",
+     "status": "unverified"
+    },
+    {
+     "check": "C2.5",
+     "title": "One-time codes can be guessed without limit",
+     "path": "/rest/2fa/disable",
+     "severity": "high",
+     "status": "unverified"
+    },
+    {
+     "check": "C2.6",
+     "title": "Bearer token is returned in the response body to client-side code",
+     "path": "/rest/user/login",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C2.10",
+     "title": "JWT has no expiry (exp claim missing)",
+     "path": "/rest/user/login",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C2.11",
+     "title": "Password can be changed without confirming the current one",
+     "path": "/rest/user/change-password",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C2.13",
+     "title": "A default/demo account is still active (a username login)",
+     "path": "/rest/user/login",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C3.1",
+     "title": "One test account can read another's object at /rest/basket/{id}",
+     "path": "/rest/basket/7",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C3.1",
+     "title": "A test account can list other accounts' records at /api/Users",
+     "path": "/api/Users",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C3.1",
+     "title": "A test account can list other accounts' records at /rest/user/authentication-details",
+     "path": "/rest/user/authentication-details",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C4.2",
+     "title": "Basket accepts a negative quantity",
+     "path": "/api/BasketItems",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C4.2",
+     "title": "Basket accepts a zero quantity",
+     "path": "/api/BasketItems",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C4.2",
+     "title": "Basket accepts a fractional quantity",
+     "path": "/api/BasketItems",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C4.3",
+     "title": "Coupon endpoint acts on another account's basket",
+     "path": "/rest/basket/7/coupon/SECCHECK-INVALID-172b345b",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C5.1",
+     "title": "Database error from a quote in a parameter (SQL injection): /rest/products/search (q)",
+     "path": "/rest/products/search",
+     "severity": "critical",
+     "status": "confirmed"
+    },
+    {
+     "check": "C6.1",
+     "title": "No rate limiting on an expensive endpoint: GET /rest/products/search",
+     "path": "/rest/products/search",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.4",
+     "title": "CORS allows every origin (Access-Control-Allow-Origin: *)",
+     "path": "/",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.6",
+     "title": "Third-party scripts loaded without Subresource Integrity",
+     "path": "/",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C8.1",
+     "title": "Sensitive fields in an API response: GET /assets/i18n/en.json",
+     "path": "/assets/i18n/en.json",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C8.1",
+     "title": "Sensitive fields in an API response: GET /rest/2fa/status",
+     "path": "/rest/2fa/status",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.5",
+     "title": "Error page reveals internals under /api/",
+     "path": "/api/seccheck-missing-b1991236",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.5",
+     "title": "Error page reveals internals under /rest/",
+     "path": "/rest/seccheck-missing-b1991236",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C6.9",
+     "title": "Bulk dataset retrievable with no friction: * /api/Products",
+     "path": "/api/Products",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C6.9",
+     "title": "Bulk dataset retrievable with no friction: GET /rest/products/search",
+     "path": "/rest/products/search",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.1",
+     "title": "Missing Content-Security-Policy header",
+     "path": "/",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.1",
+     "title": "Missing Referrer-Policy header",
+     "path": "/",
+     "severity": "info",
+     "status": "confirmed"
+    },
+    {
+     "check": "C8.6",
+     "title": "Staging site is indexable by search engines",
+     "path": "/",
+     "severity": "low",
+     "status": "unverified"
+    },
+    {
+     "check": "C8.3",
+     "title": "Bulk customer data theft: data reachable across accounts and easy to collect",
+     "path": "/",
+     "severity": "critical",
+     "status": "confirmed"
+    },
+    {
+     "check": "C8.3",
+     "title": "Admin takeover: default credentials and a reachable admin area",
+     "path": "/",
+     "severity": "critical",
+     "status": "confirmed"
+    }
+   ],
+   "not_run": {
+    "C1.6": "no check module installed for it yet",
+    "C1.7": "no check module installed for it yet",
+    "C1.8": "every allowed host is this machine (loopback); exposure to the internet is judged on the deployed site",
+    "C2.7": "no check module installed for it yet",
+    "C2.8": "needs OAuth / SSO sign-in; recon found none",
+    "C2.9": "no check module installed for it yet",
+    "C2.12": "no check module installed for it yet",
+    "C2.14": "no check module installed for it yet",
+    "C3.3": "recon found no registration endpoint to send extra fields to",
+    "C3.5": "needs a multi-step flow (onboarding, KYC, approvals); recon found none",
+    "C4.6": "recon found no payment webhook/callback endpoint to test",
+    "C4.7": "needs refunds or cancellations; recon found none",
+    "C4.8": "needs free trials or referrals; recon found none",
+    "C4.9": "no check module installed for it yet",
+    "C4.10": "no check module installed for it yet",
+    "C4.12": "needs gift cards or vouchers; recon found none",
+    "C4.13": "no check module installed for it yet",
+    "C4.14": "no check module installed for it yet",
+    "C4.15": "no check module installed for it yet",
+    "C5.4": "turned off in scope.yaml (checks)",
+    "C5.6": "recon found no file-upload form to test",
+    "C5.7": "turned off in scope.yaml (checks)",
+    "C5.8": "recon found no outgoing-message form (contact / invite / share) to test",
+    "C5.9": "recon found no export (CSV/report) endpoint to download",
+    "C6.2": "recon found no GET endpoint with a page-size parameter (limit, per_page ...)",
+    "C6.4": "no check module installed for it yet",
+    "C6.5": "recon found no outgoing-message feature (contact / invite / send-code) to test",
+    "C6.8": "no check module installed for it yet",
+    "C7.2": "recon found no state-changing form to assess for CSRF protection",
+    "C7.7": "no check module installed for it yet",
+    "C8.2": "recon found no export, invoice, receipt or share-link resource to check",
+    "C8.4": "the target is this machine (loopback); judged on the deployed site",
+    "C8.5": "the target is this machine (loopback); judged on the deployed site",
+    "C8.7": "recon found no user-content form (review, comment, listing) to test",
+    "C8.8": "recon found no account data-export (GDPR / download-my-data) endpoint",
+    "C9.1": "no supported platform detected (magento, shopify, woocommerce, wordpress)",
+    "C9.2": "needs a GraphQL endpoint; recon found none",
+    "C9.3": "no check module installed for it yet",
+    "C10.1": "no answer could be read from /rest/chatbot: it answered HTTP 500; set chatbot in scope.yaml if it needs other fields",
+    "C10.2": "no answer could be read from /rest/chatbot: it answered HTTP 500; set chatbot in scope.yaml if it needs other fields",
+    "C10.3": "no answer could be read from /rest/chatbot: it answered HTTP 500; set chatbot in scope.yaml if it needs other fields",
+    "C10.4": "no answer could be read from /rest/chatbot: it answered HTTP 500; set chatbot in scope.yaml if it needs other fields",
+    "C10.5": "no answer could be read from /rest/chatbot: it answered HTTP 500; set chatbot in scope.yaml if it needs other fields",
+    "C10.6": "no answer could be read from /rest/chatbot: it answered HTTP 500; set chatbot in scope.yaml if it needs other fields",
+    "C10.7": "no answer could be read from /rest/chatbot: it answered HTTP 500; set chatbot in scope.yaml if it needs other fields"
+   },
+   "errors": {},
+   "features": [
+    "ACCOUNT_DELETION",
+    "API",
+    "CHATBOT",
+    "CHECKOUT",
+    "COUPONS",
+    "EXPORTS",
+    "FILE_UPLOAD",
+    "FORMS",
+    "JWT",
+    "LOGIN",
+    "LOYALTY",
+    "OTP",
+    "OUTGOING_MESSAGES",
+    "PASSWORD_RESET",
+    "REGISTRATION",
+    "SEARCH",
+    "SUBSCRIPTIONS",
+    "USER_CONTENT",
+    "WEBSOCKETS"
+   ]
+  }
+ ]
+}

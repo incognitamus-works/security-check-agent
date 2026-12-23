@@ -132,6 +132,14 @@ def test_c3_6_long_token_is_lower_severity(ctx_factory):
     assert len(out) == 1 and out[0].severity.value == "medium" and "guessable_link" not in out[0].tags
 
 
+def test_c3_6_uses_an_address_recon_saw(ctx_factory):
+    """B17: this path crashed on Juice Shop (a missing import), and no test went through it."""
+    sm = doc_map()
+    sm.endpoints[-1] = Endpoint(method="GET", path="/invoices", host="shop.test", api=True, examples=["https://shop.test/invoices/1001"])
+    out, _, _ = drive(ctx_factory, DocShop(needs_auth=False), sm, "C3.6")
+    assert [d.title for d in out] == ["Private document is reachable without login at /invoices/1001"]
+
+
 # -- against the running lab ------------------------------------------------------------------
 
 

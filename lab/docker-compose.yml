@@ -19,7 +19,7 @@ services:
     restart: unless-stopped
 
   dvwa:
-    image: ghcr.io/digininja/dvwa:latest
+    image: ghcr.io/digininja/dvwa@sha256:563ed76f172b2199824bf02a091c22187f9b3771ad022a887979e0bf34ed9d1d   # pinned: the benchmark's answer key is for this one
     environment:
       DB_SERVER: dvwa-db
       DEFAULT_SECURITY_LEVEL: low   # the image defaults to "impossible", which has no vulnerabilities to find

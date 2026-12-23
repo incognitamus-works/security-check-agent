@@ -26,7 +26,8 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B14 | C5 injection, C6 availability (capped), the rest of C8 | Done (C6.4 and C6.8 left out by design; all of C5: SQLi, XSS, command injection/SSTI, path traversal, SSRF, XXE, file upload, email injection, CSV injection; all read-only C6: missing rate limits, unbounded pagination, slow-endpoint timing map, cache bypass / origin-IP exposure, scraping resistance; read-only rest of C8: PII in API responses, export/share-link leaks, search-engine exposure; gated feature abuse: email/SMS bombing, content abuse; bounded large-payload and account-export checks) |
 | B15 | C10 chatbot checks (prompt injection, data leaks, money promises, cost limits, permissions, output handling, off-topic answers) and the §7 config questionnaire (`seccheck config-review`) | Done (tested on a scripted lab bot, not yet on a real AI model) |
 | B16 | `report.html` (one self-contained file with the evidence inside), a score that orders findings within a severity, and `seccheck retest` (fixed / still present / could not be retested) | Done |
-| B17+ | Benchmark, platform modules (C9), and finally — once the backend is complete and functional — a local web console (start a run, watch each section's progress and pass/finding counts, read the final report in-page). C6.4 ReDoS and C6.8 load test left out by design; destructive account deletion (C8.8) left for a throwaway-account test | Planned |
+| B17 | Benchmark on Juice Shop and DVWA: found, missed and false alarms against hand-written answer keys, tracked across versions (`seccheck benchmark`, [scorecard](lab/benchmark/SCORECARD.md)) | Done |
+| B18+ | Platform modules (C9), and finally — once the backend is complete and functional — a local web console (start a run, watch each section's progress and pass/finding counts, read the final report in-page). C6.4 ReDoS and C6.8 load test left out by design; destructive account deletion (C8.8) left for a throwaway-account test | Planned |
 
 ## How it stays safe
 
@@ -104,6 +105,12 @@ For C1.2, nuclei runs in Docker on a network whose only way out is the scoping p
 
 `--sitemap runs\<id>\sitemap.json` reuses an earlier recon instead of crawling again. With `on_doubtful: ask`, doubtful actions are asked about in the terminal; `--no-prompt`, or a run with nobody at the terminal, skips them.
 
+Measure the tool itself against the lab's known issues (approves doubtful actions, so it only runs on this machine):
+
+```powershell
+.venv\Scripts\seccheck benchmark run
+```
+
 See [lab/README.md](lab/README.md).
 
 Copy an example from [`examples/`](examples/) to `scope.yaml` to write your own. Real scope files are git-ignored.
@@ -123,11 +130,11 @@ src/seccheck/
   evidence/ evidence store with redaction at capture
   report/   Markdown and JSON reports from a run folder
   recon/    crawler, HTML/JS parsing, feature and flow detection, site map
-  lab/      callback server, test inbox client, lab account setup
+  lab/      callback server, test inbox client, lab account setup, benchmark scoring
   tools/    scoped headless browser, external scanner settings, nuclei Docker sandbox
   cli.py    seccheck command
 examples/   example scope files
-lab/        Docker test lab and its scope files
+lab/        Docker test lab, its scope files, and the benchmark's answer keys and scorecard
 tests/
 PLAN.md     design, rules, check list, build steps
 ```
