@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
@@ -66,6 +67,18 @@ def no_fragment(url: str) -> str:
 def header(response: httpx.Response, name: str) -> str | None:
     v = response.headers.get(name)
     return v.strip() if v is not None else None
+
+
+_LIMIT_HEADERS = ("x-ratelimit-limit", "x-rate-limit-limit", "ratelimit-limit", "ratelimit-policy", "ratelimit")
+
+
+def announced_limit(response: httpx.Response) -> int | None:
+    """How many requests per window the server says it allows (``X-RateLimit-Limit`` and its variants), if it does."""
+    for name in _LIMIT_HEADERS:
+        value = response.headers.get(name, "")
+        if m := re.search(r"\b(?:limit|q)=(\d+)", value) or re.match(r"\s*(\d+)", value):
+            return int(m.group(1))
+    return None
 
 
 @dataclass(frozen=True)

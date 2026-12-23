@@ -57,6 +57,8 @@ not on this machine. It leaves things behind in the lab, such as throwaway accou
   why. It still counts as not found.
 - After a run, check every **unreviewed** finding by hand against the live target. Then put it in `also_true` or
   `false_alarms`, with the reason. Don't guess: the false-alarm rate is only as good as this step.
+- A finding is matched by `check`, and if given `path`, `title` and `detail` (part of its description). Use `detail` when the
+  title doesn't say enough, as for the list of technologies.
 - `features` is what recon should see on the site.
 
 `benchmark/history.json` stores what each run reported, not its score. A changed answer key therefore applies to the old

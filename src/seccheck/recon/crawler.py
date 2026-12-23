@@ -440,6 +440,8 @@ class Recon:
         for src in page.scripts:
             await self._script(client, st, src)
         for link in page.links:
+            if parse.names_redirect(link) and self.ctx.guard.check_url(link):
+                self._endpoint(st, "GET", link, "html")  # visiting it only records where it leads, not the link itself
             self._enqueue(st, link, depth + 1, "link")
         self._enqueue_routes(st)
 
@@ -449,6 +451,7 @@ class Recon:
             action=self.redactor.url(pf.action) if pf.action else None,
             method=pf.method,
             enctype=pf.enctype,
+            explicit_method=pf.explicit_method,
             fields=[FormField(name=self.redactor.text(f.name), type=f.type, required=f.required, hint=self.redactor.text(f.hint))
                     for f in pf.fields],
         )  # fmt: skip
@@ -490,7 +493,8 @@ class Recon:
         origin = self._origin()
         eps = parse.js_endpoints(js)
         for e in eps:
-            self._endpoint(st, e.method, origin + e.path.replace("{param}", "%7Bparam%7D"), "js")
+            ep = self._endpoint(st, e.method, origin + e.path.replace("{param}", "%7Bparam%7D"), "js")
+            ep.body_params += [b for b in e.body if b not in ep.body_params]
         routes = parse.js_routes(js)
         for r in routes:
             if r not in st.routes_raw:

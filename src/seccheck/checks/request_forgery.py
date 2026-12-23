@@ -6,6 +6,11 @@ know, and a session cookie marked ``SameSite`` so the browser won't attach it
 to cross-site requests. This check reports a form that changes something when
 *neither* defence is in place.
 
+Forms sent with GET count too when they clearly change something: they set a
+password, or their address names a change (``/profile/update``). For those,
+``SameSite=Lax`` is no defence, because browsers still send such a cookie when
+another site links to the page; only ``Strict`` is.
+
 It is observational: it reads the forms and session cookies recon already saw
 and, if needed, logs in once to inspect the session cookie's flags. It never
 sends a forged cross-site write - confirming one would mean making a real
@@ -17,16 +22,21 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 from seccheck.checks.auth_session import Session, credentials, isolated_jar, login_isolated
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.models.findings import Finding, Severity
+from seccheck.recon.features import words
+from seccheck.safety.harm import looks_destructive
 
 # A field that carries an anti-CSRF token.
 _TOKEN_FIELD = re.compile(r"csrf|xsrf|authenticity|_token|user_token|nonce|request_?token|__requestverification", re.I)
 # Forms whose words say they change something that matters more.
 _SENSITIVE = re.compile(r"password|email|account|address|payment|card|transfer|delete|admin|role|setting", re.I)
 _SAFE_KINDS = frozenset({"search"})
+# Words in a form's address that say sending it changes something, even with GET.
+_CHANGE_WORDS = re.compile(r" (?:change|update|save|add) ")
 
 
 class RequestForgeryModule(CheckModule):
@@ -42,10 +52,14 @@ class RequestForgeryModule(CheckModule):
             return []
 
         same_site, detail, cookie_name = await self._session_cookie(rc)
-        if same_site:  # the session cookie is SameSite Lax/Strict, so cross-site posts don't carry it
-            rc.note("C7.2", f"{len(unprotected)} form(s) have no anti-CSRF token, but the session cookie "
+        # Strict: no cross-site request carries the cookie. Lax: a cross-site GET navigation still does.
+        blocked = [f for f in unprotected if same_site == "strict" or (same_site == "lax" and f.method.upper() != "GET")]
+        if blocked:
+            rc.note("C7.2", f"{len(blocked)} form(s) have no anti-CSRF token, but the session cookie "
                             f"'{cookie_name}' is {detail}, which blocks the cross-site request")  # fmt: skip
-            return []
+            unprotected = [f for f in unprotected if f not in blocked]
+            if not unprotected:
+                return []
         if cookie_name is None:
             rc.partial("C7.2", f"{len(unprotected)} state-changing form(s) have no anti-CSRF token field, but no session "
                             "cookie was seen (the site may authenticate with a bearer token, which CSRF can't reach); "
@@ -71,17 +85,27 @@ class RequestForgeryModule(CheckModule):
     # -- helpers ---------------------------------------------------------------------------
 
     def _state_changing(self, form: Any) -> bool:
-        if form.action is None or form.method.upper() not in ("POST", "PUT", "PATCH", "DELETE"):
+        if form.action is None or (form.kinds and set(form.kinds) <= _SAFE_KINDS):
             return False
-        return not (set(form.kinds) and set(form.kinds) <= _SAFE_KINDS)
+        if form.method.upper() == "GET":
+            return self._changes_with_get(form)
+        return form.method.upper() in ("POST", "PUT", "PATCH", "DELETE")
+
+    @staticmethod
+    def _changes_with_get(form: Any) -> bool:
+        """A GET form normally only looks something up. Without a written-out method, a script sends it, not the browser."""
+        if not form.explicit_method:
+            return False
+        sets_password = sum(f.type == "password" for f in form.fields) >= 2  # typed twice: a new one is being set
+        return sets_password or bool(_CHANGE_WORDS.search(words(urlsplit(form.action).path))) or looks_destructive(form.action)
 
     def _has_token(self, form: Any) -> bool:
         return any(f.type == "hidden" and _TOKEN_FIELD.search(f"{f.name} {f.hint}") for f in form.fields) or any(
             _TOKEN_FIELD.search(f"{f.name} {f.hint}") for f in form.fields
         )
 
-    async def _session_cookie(self, rc: RunContext) -> tuple[bool, str, str | None]:
-        """(protected?, human detail, cookie name). Prefer a fresh login's cookie, else what recon saw."""
+    async def _session_cookie(self, rc: RunContext) -> tuple[str, str, str | None]:
+        """(SameSite in lower case or "", human detail, cookie name). Prefer a fresh login's cookie, else what recon saw."""
         users = credentials(rc, "user")
         if users:
             with isolated_jar(rc):
@@ -92,17 +116,17 @@ class RequestForgeryModule(CheckModule):
         for c in rc.sitemap.cookies:
             if self._session_like(c.name):
                 ss = (c.same_site or "").lower()
-                return (ss in ("lax", "strict"), f"SameSite={c.same_site}" if c.same_site else "set without SameSite", c.name)
-        return (False, "no session cookie seen", None)
+                return (ss, f"SameSite={c.same_site}" if c.same_site else "set without SameSite", c.name)
+        return ("", "no session cookie seen", None)
 
-    def _from_session(self, s: Session) -> tuple[bool, str, str | None] | None:
+    def _from_session(self, s: Session) -> tuple[str, str, str | None] | None:
         for ck in s.set_cookies:
             ss = (ck["same_site"] or "").lower()
-            return (ss in ("lax", "strict"),
+            return (ss,
                     f"SameSite={ck['same_site']}" if ck["same_site"] else "set without a SameSite attribute",
                     ck["name"])  # fmt: skip
         if s.cookies:
-            return (False, "set without a SameSite attribute", next(iter(s.cookies)))
+            return ("", "set without a SameSite attribute", next(iter(s.cookies)))
         return None
 
     @staticmethod
@@ -133,6 +157,4 @@ class RequestForgeryModule(CheckModule):
     def _short(url: str | None) -> str:
         if not url:
             return "(script)"
-        from urllib.parse import urlsplit
-
         return urlsplit(url).path or url

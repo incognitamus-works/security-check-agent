@@ -83,7 +83,7 @@ RULES: tuple[ChainRule, ...] = (
         "admin_takeover",
         "Admin takeover: default credentials and a reachable admin area",
         Severity.CRITICAL,
-        (_g("C2.13", "default_credentials"), _g("C3.2", "C1.1", "admin_panel_exposed")),
+        (_g("C2.13", "default_credentials"), _g("C3.2", "admin_panel_exposed")),
         "A default or demo login still works and the admin area it opens is reachable from the internet.",
         "Full control of the shop: prices, orders, customer data and refunds.",
         "Remove or change default accounts, and restrict the admin area by network and with strong "

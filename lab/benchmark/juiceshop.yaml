@@ -247,6 +247,7 @@ not_issues:
 also_true:
   - {check: C1.1, path: "/api-docs/", why: the API's documentation opens without a login}
   - {check: C1.1, path: "/encryptionkeys", why: "the folder listing is open and holds premium.key"}
+  - {check: C1.2, title: ^Technologies detected, detail: "recognised: OWASP Juice Shop\\.", why: it is Juice Shop}
   - {check: C1.4, path: "/ftp", why: "robots.txt names it, and it opens"}
   - {check: C2.1, path: "/rest/user/login", why: "only the password reset and 2FA have a rate limiter, the login has none"}
   - {check: C2.6, path: "/rest/user/login", why: the token is in the answer's body}
@@ -264,6 +265,7 @@ also_true:
 false_alarms:
   - check: C1.2
     title: ^Technologies detected
+    detail: qm-system
     why: names "qm-system", which is not there (nuclei's fingerprint matched wrongly)
   - check: C2.5
     path: "/rest/2fa/disable"

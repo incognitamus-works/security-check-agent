@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
-from seccheck.checks.access import AccessControlModule, path_words, safe_to_get
+from seccheck.checks.access import AccessControlModule, _names, path_words, safe_to_get
 from seccheck.checks.applicability import Feature
 from seccheck.checks.base import ModuleRegistry
 from seccheck.models.findings import OutcomeStatus, VerificationStatus
@@ -59,7 +59,8 @@ FORBIDDEN_IDS = {"9", "19", "109"}  # the other customer's ids
 
 def sitemap(target: str = "https://shop.test") -> SiteMap:
     eps = [
-        ("POST", "/rest/user/login"), ("GET", "/rest/basket/{param}"), (None, "/api/Users"),
+        ("POST", "/rest/user/login"), ("GET", "/rest/basket/{param}"), ("GET", "/api/BasketItems/{param}"),
+        (None, "/api/Users"),
         (None, "/api/Addresss"), (None, "/api/Products"), ("GET", "/rest/admin/stats"), (None, "/api/Feedbacks"),
         ("GET", "/rest/user/change-password"), ("GET", "/rest/saveLoginIp"), (None, "/rest/order-history"),
     ]  # fmt: skip
@@ -200,6 +201,7 @@ def test_never_requests_ids_outside_the_test_accounts(ctx_factory, hardened):
     for r in seen:
         last = r.url.path.rsplit("/", 1)[-1]
         assert last not in FORBIDDEN_IDS, r.url
+        assert "/BasketItems/" not in r.url.path  # a basket's id is not an item's id: that item could be anybody's
 
 
 def test_each_account_carries_only_its_own_session(ctx_factory):
@@ -279,3 +281,12 @@ def test_juice_shop_access_control(tmp_path):
     idor = [f for f in res.findings if f.check_id == "C3.1"]
     assert any("/rest/basket/" in f.title for f in idor), [f.title for f in res.findings]
     assert any(f.status is VerificationStatus.CONFIRMED for f in idor)
+
+
+@pytest.mark.parametrize(
+    "kind, segment, yes",
+    [("basket", "basket", True), ("basket", "baskets", True), ("user", "Users", True), ("basket", "my-basket", True),
+     ("orderitem", "OrderItems", True), ("basket", "BasketItems", False), ("user", "user-reviews", False), ("cart", "", False)],
+)  # fmt: skip
+def test_an_id_only_fits_the_object_it_names(kind, segment, yes):
+    assert _names(kind, segment) is yes

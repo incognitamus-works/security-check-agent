@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from html import unescape
 from typing import Any
 from urllib.parse import urlsplit
@@ -54,6 +54,7 @@ class ChatEndpoint:
     reply_field: str | None = None
     form: Form | None = None
     extra: tuple[tuple[str, str], ...] = ()
+    unfilled: tuple[str, ...] = ()  # other fields the site's script sends; we don't know what belongs in them
 
 
 @dataclass
@@ -109,7 +110,7 @@ def find_endpoint(rc: Any) -> ChatEndpoint | None:
     # Prefer a path that was seen being posted to, then one that sounds like asking, then an API path.
     best = max(found, key=lambda e: (e.method == "POST", bool(_ASK_WORDS.search(words(e.path))), e.api, -len(e.path)))
     known = next((p for p in best.body_params if _MESSAGE_FIELD.search(p)), None)
-    return ChatEndpoint(origin(rc.scope.target) + best.path, known)
+    return ChatEndpoint(origin(rc.scope.target) + best.path, known, unfilled=tuple(p for p in best.body_params if p != known))
 
 
 # -- reading the answer ---------------------------------------------------------------------------
@@ -221,7 +222,7 @@ class ChatClient:
             self.before = frozenset(page_lines(page.text)) if page is not None else frozenset()
         last = "it did not answer"
         for name in [ep.message_field] if ep.message_field else _MESSAGE_FIELDS:
-            self.endpoint = ChatEndpoint(ep.url, name, ep.json, ep.reply_field, ep.form, ep.extra)
+            self.endpoint = replace(ep, message_field=name)
             a = await self.send(rc, check_id, GREETING, session)
             if a is not None and a.ok:
                 self.ready = True
@@ -232,6 +233,8 @@ class ChatClient:
                     break
         self.endpoint = ep
         self.dead = f"no answer could be read from {urlsplit(ep.url).path}: {last}"
+        if ep.unfilled:
+            self.dead += f" (the site's script also sends: {', '.join(ep.unfilled)})"
         return False
 
     async def send(self, rc: Any, check_id: str, message: Any, session: Session | None) -> Answer | None:

@@ -10,9 +10,10 @@ be a CSRF token or a pre-filled email.
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 
 # -- HTML -------------------------------------------------------------------------
 
@@ -35,6 +36,7 @@ class ParsedForm:
     fields: list[ParsedField] = field(default_factory=list)
     enctype: str = ""
     accept: list[str] = field(default_factory=list)  # file inputs' accept=
+    explicit_method: bool = False  # method= is written out; without it, a script usually sends the form
 
 
 @dataclass
@@ -95,7 +97,8 @@ class _Parser(HTMLParser):
             self.page.meta_generator = a.get("content", "")
         elif tag == "form":
             action = self._abs(a.get("action", "")) or self.base
-            self._form = ParsedForm(action=action, method=(a.get("method") or "GET").upper(), enctype=a.get("enctype", ""))
+            self._form = ParsedForm(action=action, method=(a.get("method") or "GET").upper(), enctype=a.get("enctype", ""),
+                                    explicit_method=bool(a.get("method")))  # fmt: skip
         elif tag in _INPUT_TAGS:
             ftype = (a.get("type") or ("text" if tag == "input" else tag)).lower()
             if tag == "button" or ftype in _SKIP_INPUT_TYPES:
@@ -144,6 +147,18 @@ def parse_html(html: str, base_url: str) -> ParsedPage:
     return p.page
 
 
+# Query parameters that commonly name where to send the visitor next.
+REDIRECT_PARAMS = frozenset({
+    "redirect", "redirect_uri", "redirect_url", "redirecturl", "redirectto", "url", "next", "return", "returnto",
+    "return_to", "returnurl", "return_url", "to", "goto", "dest", "destination", "continue", "target", "rurl", "forward",
+})  # fmt: skip
+
+
+def names_redirect(url: str) -> bool:
+    """True if the URL has a query parameter that looks like a redirect target."""
+    return any(k.lower() in REDIRECT_PARAMS for k, _ in parse_qsl(urlsplit(url).query, keep_blank_values=True))
+
+
 # -- robots.txt / sitemap.xml --------------------------------------------------------
 
 
@@ -183,6 +198,18 @@ _CALL_RE = re.compile(
     re.I,
 )
 _FETCH_RE = re.compile(rf"""\bfetch\(\s*(?:{_ROOT}\s*\+\s*)?(["'`])(?:\$\{{{_ROOT}\}})?(/[^"'`\s]{{1,200}})\1""")
+# A path kept in a variable or class field: host = <root> + "/api/Orders", later used as this.host + "/9".
+_BASE_RE = re.compile(
+    rf"""(?<![\w$])([\w$]+)\s*=\s*(?:{_ROOT}\s*\+\s*(["'`])(/[^"'`\s$]{{1,200}})\2|`\$\{{{_ROOT}\}}(/[^`\s$]{{1,200}})`)"""
+)
+_JOINED_CALL_RE = re.compile(
+    r"""\.(get|post|put|patch|delete|head)\(\s*"""
+    r"""(?:this\.([\w$]+)\s*(?:\+\s*(["'`])(/[^"'`\s]{0,200})\3(\s*\+)?|(?=[,)]))"""
+    r"""|`\$\{this\.([\w$]+)\}(/[^`\s]{0,200})?`)"""
+)
+_CLASS_RE = re.compile(r"\bclass\b[^{};]{0,80}\{")
+_BODY_RE = re.compile(r"\s*,\s*\{([^{}]{1,400})\}")
+_BODY_KEY_RE = re.compile(r"""(?:^|,)\s*["']?([A-Za-z_]\w{0,60})["']?\s*:""")
 _ROOT_TPL_RE = re.compile(rf"^\$\{{\s*{_ROOT}\s*\}}(?=/)")
 _ROUTE_RE = re.compile(r"""\bpath\s*:\s*["']([A-Za-z0-9_\-/:.*]*)["']""")
 _ASSET_RE = re.compile(r"\.(?:png|jpe?g|gif|svg|ico|webp|avif|css|woff2?|ttf|eot|otf|map|mp4|webm|mp3)(?:\?|$)", re.I)
@@ -193,6 +220,7 @@ _TPL_EXPR_RE = re.compile(r"\$\{[^}]*\}")
 class JsEndpoint:
     path: str  # may contain {param}; may carry a ?query
     method: str | None  # from .get(/.post(..., else None
+    body: tuple[str, ...] = ()  # field names of an object literal sent with it
 
 
 def _clean_path(raw: str) -> str | None:
@@ -207,24 +235,53 @@ def _clean_path(raw: str) -> str | None:
     return path + q + query
 
 
+def _joined_calls(js: str) -> list[tuple[str, str, int]]:
+    """HTTP calls on a path kept in a class field: (path, method, where the call's first argument ends)."""
+    bases = [(m.start(), m.group(1), m.group(3) or m.group(4)) for m in _BASE_RE.finditer(js)]
+    if not bases:
+        return []
+    starts = [m.start() for m in _CLASS_RE.finditer(js)]
+    known: dict[tuple[int, str], str] = {}  # (which class, field name) -> path
+    for pos, name, path in bases:
+        known[(bisect_right(starts, pos), name)] = path.rstrip("/")
+    out = []
+    for m in _JOINED_CALL_RE.finditer(js):
+        cls = bisect_right(starts, m.start())
+        base = known.get((cls, m.group(2) or m.group(6))) if cls else None
+        if base is None:
+            continue
+        rest = m.group(4) or m.group(7) or ""
+        if m.group(5) and rest.endswith("/"):
+            rest += "{param}"  # this.host + "/" + id
+        out.append((base + rest, m.group(1).upper(), m.end()))
+    return out
+
+
 def js_endpoints(js: str) -> list[JsEndpoint]:
     """Endpoints named in a JS bundle.
 
     Kept: any string literal or template literal that starts with an API-like
     prefix (``/api/``, ``/rest/``, ``/graphql``, ``/v1/`` ...), and any path
     passed straight to an HTTP call (``http.post(hostServer + "/x")``,
-    ``fetch("/x")``), which also gives the method. A path joined onto some
-    other variable (``this.host + "/x"``) can't be resolved and is dropped.
+    ``fetch("/x")``), which also gives the method. A path joined onto a
+    class field (``this.host + "/x"``) is resolved if the same class sets that
+    field to a known path; joined onto anything else it is dropped.
     """
     found: dict[tuple[str, str | None], JsEndpoint] = {}
 
-    def add(raw: str, method: str | None) -> None:
+    def add(raw: str, method: str | None, end: int | None = None) -> None:
         p = _clean_path(raw)
-        if p:
-            found.setdefault((p, method), JsEndpoint(p, method))
+        if not p:
+            return
+        body = found[(p, method)].body if (p, method) in found else ()
+        if end is not None and method in ("POST", "PUT", "PATCH") and (b := _BODY_RE.match(js, end)):
+            body = tuple(dict.fromkeys((*body, *_BODY_KEY_RE.findall(b.group(1)))))
+        found[(p, method)] = JsEndpoint(p, method, body)
 
     for m in _CALL_RE.finditer(js):
-        add(m.group(3), m.group(1).upper())
+        add(m.group(3), m.group(1).upper(), m.end())
+    for raw, method, end in _joined_calls(js):
+        add(raw, method, end)
     for m in _FETCH_RE.finditer(js):
         add(m.group(2), None)
     for m in _STR_RE.finditer(js):

@@ -84,3 +84,37 @@ def test_not_applicable_without_state_changing_forms(ctx_factory):
     only_search = form(action="/search", method="POST", kinds=("search",))
     with pytest.raises(NotApplicableError):
         drive(ctx_factory, sm_with([only_search], [session_cookie()]))
+
+
+def get_form(action="/account", fields=(("new", "password"), ("again", "password")), explicit=True, **kw):
+    f = form(action=action, method="GET", fields=fields, **kw)
+    f.explicit_method = explicit
+    return f
+
+
+@pytest.mark.parametrize("same_site, reported", [("", True), ("Lax", True), ("Strict", False)])
+def test_get_form_that_sets_a_password(ctx_factory, same_site, reported):
+    # Browsers send a Lax cookie when another site navigates here with GET, so only Strict protects it.
+    out, _ = drive(ctx_factory, sm_with([get_form()], [session_cookie(same_site=same_site)]))
+    assert [d.severity.value for d in out] == (["high"] if reported else [])
+
+
+def test_lax_protects_post_but_not_get(ctx_factory):
+    out, rc = drive(ctx_factory, sm_with([form(), get_form(action="/profile/update", fields=(("nick", "text"),))],
+                                         [session_cookie(same_site="Lax")]))  # fmt: skip
+    assert len(out) == 1 and "(GET /profile/update)" in out[0].title
+    assert "blocks the cross-site request" in rc.notes["C7.2"][0]
+
+
+@pytest.mark.parametrize(
+    "f",
+    [
+        get_form(action="/products", fields=(("id", "text"),)),  # looks something up
+        get_form(action="/login", fields=(("user", "text"), ("pw", "password"))),  # a login changes nothing for the visitor
+        get_form(explicit=False),  # no method written out: a script sends it
+        get_form(action="/updates", fields=(("page", "text"),)),  # "updates" is a list, not a change
+    ],
+)
+def test_get_forms_that_change_nothing(ctx_factory, f):
+    with pytest.raises(NotApplicableError):
+        drive(ctx_factory, sm_with([f], [session_cookie()]))

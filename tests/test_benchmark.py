@@ -330,3 +330,14 @@ def test_dvwa_key_covers_every_module():
     key = load_key(KEYS / "dvwa.yaml")
     named = {r for i in key.issues for r in i.refs} | set(key.not_issues)
     assert listed and listed <= named, listed - named
+
+
+def test_a_finding_can_be_judged_by_its_description():
+    key = make_key(
+        also_true=[{"check": "C1.2", "title": "^Technologies", "detail": "^(?!.*wrong-one)", "why": "it is all there"}],
+        false_alarms=[{"check": "C1.2", "title": "^Technologies", "detail": "wrong-one", "why": "not there"}],
+    )
+    good, bad = finding("C1.2", "Technologies detected"), finding("C1.2", "Technologies detected")
+    good.description, bad.description = "recognised: PHP.", "recognised: PHP; wrong-one."
+    assert [len(x) for x in (score(record("shop", make_result(good)), key).true, score(record("shop", make_result(good)), key).false)] == [1, 0]
+    assert [len(x) for x in (score(record("shop", make_result(bad)), key).true, score(record("shop", make_result(bad)), key).false)] == [0, 1]

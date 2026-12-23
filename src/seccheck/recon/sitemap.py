@@ -43,6 +43,7 @@ class Form(_M):
     page: str
     action: str | None  # None: inputs outside any <form> (typical in single-page apps)
     method: str
+    explicit_method: bool = False  # the HTML names the method; if not, a script usually sends the form
     fields: list[FormField] = Field(default_factory=list)
     enctype: str = ""
     kinds: list[str] = Field(default_factory=list)  # login, registration, password_reset, search, upload, ...

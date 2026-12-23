@@ -23,6 +23,9 @@ from seccheck.tools.external import nuclei_args
 VERSION_HEADERS = ("server", "x-powered-by", "x-aspnet-version", "x-aspnetmvc-version", "x-generator", "x-runtime")
 _HAS_VERSION = re.compile(r"\d+\.\d+")
 EXCLUDE_TAGS = "dos,fuzz,fuzzing,intrusive,bruteforce,brute-force,oast,sqli,xss,rce,lfi,ssrf,traversal,injection"
+# Templates whose matches can't be trusted. FingerprintHub names thousands of products from one loose word each
+# (a script called polyfills.js is enough for one of them), and nothing backs a match up.
+UNRELIABLE_TEMPLATES = frozenset({"fingerprinthub-web-fingerprints"})
 _SEV = {"critical": Severity.CRITICAL, "high": Severity.HIGH, "medium": Severity.MEDIUM, "low": Severity.LOW}
 
 
@@ -31,7 +34,7 @@ def scan_args(base: list[str], target_url: str, *, template_id: str | None = Non
             "-c", "10", "-bs", "10", "-mhe", "30", "-t", dn.TEMPLATES_DIR]  # fmt: skip
     if template_id:
         return [*args, "-id", template_id]
-    return [*args, "-tags", "tech,cve", "-etags", EXCLUDE_TAGS]
+    return [*args, "-tags", "tech,cve", "-etags", EXCLUDE_TAGS, "-eid", ",".join(sorted(UNRELIABLE_TEMPLATES))]
 
 
 class NucleiModule(CheckModule):
@@ -118,6 +121,8 @@ class NucleiModule(CheckModule):
         for res in results:
             info = res.get("info", {})
             tid = str(res.get("template-id", "unknown"))
+            if tid in UNRELIABLE_TEMPLATES:
+                continue
             name = str(info.get("name", tid))
             tags = info.get("tags", [])
             tags = tags.split(",") if isinstance(tags, str) else list(tags or [])

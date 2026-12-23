@@ -80,7 +80,24 @@ def test_js_endpoints():
         ("POST", "/rest/basket/{param}/checkout"),
         ("POST", "/rest/user/login"),
         (None, "/api/cart/items"),
-    }  # this.host+"/"+e can't be resolved; assets and non-API strings are dropped
+        ("GET", "/api/Products/{param}"),  # this.host + "/" + e, with this.host set in the same class
+        ("PUT", "/api/Products/{param}/reviews"),
+    }  # assets and non-API strings are dropped
+
+
+def test_js_paths_joined_onto_a_class_field():
+    js = """
+    (()=>{class n{http;hostServer=a.b.hostServer;host=this.hostServer+"/rest/help";constructor(e){this.http=e}
+      ask(e,o){return this.http.post(this.host+"/reply",{kind:e,text:o}).pipe(x)}all(){return this.http.get(this.host)}}})();
+    (()=>{class m{host=this.hostServer+"/api/Members";add(e){return this.http.post(this.host+"/",e)}
+      one(e){return this.http.get(`${this.host}/${e}`)}}})();
+    (()=>{class k{x(e){return this.http.put(this.host+"/lost",e)}y(){return this.cache.get(this.cacheKey)}}})();
+    """
+    found = {(e.method, e.path): e.body for e in parse.js_endpoints(js)}
+    assert found[("POST", "/rest/help/reply")] == ("kind", "text")
+    assert ("GET", "/rest/help") in found and ("POST", "/api/Members") in found and ("GET", "/api/Members/{param}") in found
+    # A field set in another class is not this one's; a cache lookup is not a request.
+    assert not any("lost" in p or "cache" in p.lower() for _, p in found)
 
 
 def test_js_routes_and_markers():
@@ -362,3 +379,19 @@ def test_dvwa_site_map_http(ctx_factory):
     assert [x.name for x in login.fields] == ["username", "password", "user_token"]
     assert sm.facts().has(Feature.LOGIN) and {"PHP", "Apache"} <= {t.name for t in sm.tech}
     assert {c.name for c in sm.cookies} >= {"PHPSESSID", "security"}
+
+
+def test_links_that_redirect_and_written_out_form_methods_are_kept(ctx_factory):
+    page = """<a href="/away?to=https://partner.test/x">p</a> <a href="/list?page=2">l</a>
+      <form action="/profile" method="get"><input name="a"></form><form action="/script-form"><input name="b"></form>"""
+
+    def site(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/away":
+            return httpx.Response(302, headers={"location": request.url.params["to"]})
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=page if request.url.path == "/" else "<p>x</p>")
+
+    sm = run(run_recon(ctx_factory(make_scope()), browser=False, transport=httpx.MockTransport(site)))
+    away = next(e for e in sm.endpoints if e.path == "/away")
+    assert away.query_params == ["to"] and away.examples == ["https://shop.test/away?to=https://partner.test/x"]
+    assert {f.action: f.explicit_method for f in sm.forms} == {
+        "https://shop.test/profile": True, "https://shop.test/script-form": False}  # fmt: skip

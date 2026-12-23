@@ -293,6 +293,11 @@ def test_chain_rules():
     assert [x.rule.id for x in m] == ["bulk_data_theft"] and not m[0].confirmed
     gone = _finding("F6", "C8.1", status=VerificationStatus.NOT_REPRODUCED)
     assert find_chains([tagged, gone]) == []
+    # An admin takeover needs an admin area; other public pages (C1.1), such as metrics, are not one.
+    default = _finding("F8", "C2.13", tags=["default_credentials"])
+    assert find_chains([default, _finding("F9", "C1.1", tags=["exposed_debug"])]) == []
+    panel = _finding("F10", "C1.1", tags=["admin_panel_exposed"])
+    assert [x.rule.id for x in find_chains([default, panel])] == ["admin_takeover"]
     # One finding can't fill two groups.
     both = _finding("F7", "C2.3", tags=["no_login_rate_limit"])
     assert find_chains([both]) == []
