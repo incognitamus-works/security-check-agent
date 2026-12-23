@@ -90,17 +90,20 @@ def test_c3_3_not_applicable_without_registration(ctx_factory):
 
 
 class DocShop:
-    """Login returns a basket id; /invoices/{id} serves a document, with or without auth."""
+    """Login returns ids (an invoice's, by default); /invoices/{id} serves a document, with or without auth."""
 
-    def __init__(self, *, needs_auth: bool, token_id="1001"):
+    def __init__(self, *, needs_auth: bool, token_id="1001", ids=None):
         self.needs_auth, self.token_id = needs_auth, token_id
+        self.ids = {"invoiceId": token_id} if ids is None else ids
+        self.asked: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         p = request.url.path
+        self.asked.append(p)
         if p == "/rest/user/login":
             body = json.loads(request.content or b"{}")
             if body.get("email") == USER and body.get("password") == PW:
-                return httpx.Response(200, json={"authentication": {"token": "sess-tok"}, "bid": self.token_id})
+                return httpx.Response(200, json={"authentication": {"token": "sess-tok"}, **self.ids})
             return httpx.Response(401)
         if p == f"/invoices/{self.token_id}":
             if self.needs_auth and request.headers.get("authorization") != "Bearer sess-tok":
@@ -135,9 +138,40 @@ def test_c3_6_long_token_is_lower_severity(ctx_factory):
 def test_c3_6_uses_an_address_recon_saw(ctx_factory):
     """B17: this path crashed on Juice Shop (a missing import), and no test went through it."""
     sm = doc_map()
-    sm.endpoints[-1] = Endpoint(method="GET", path="/invoices", host="shop.test", api=True, examples=["https://shop.test/invoices/1001"])
-    out, _, _ = drive(ctx_factory, DocShop(needs_auth=False), sm, "C3.6")
+    sm.endpoints[-1] = seen_invoice(logged_in=True)
+    out, _, _ = drive(ctx_factory, DocShop(needs_auth=False, ids={}), sm, "C3.6")
     assert [d.title for d in out] == ["Private document is reachable without login at /invoices/1001"]
+
+
+def seen_invoice(**kw):
+    kw = {"host": "shop.test", **kw}
+    return Endpoint(method="GET", path="/invoices", api=True, examples=[f"https://{kw['host']}/invoices/1001"], **kw)
+
+
+@pytest.mark.parametrize("ids", [{"bid": "1001"}, {"userId": "1001"}, {"id": "1001"}, {"orderId": "1001"}])
+def test_c3_6_never_uses_an_id_of_another_kind(ctx_factory, ids):
+    """Invoice 1001 exists and is open, but the account's 1001 is not an invoice: that one is somebody else's."""
+    shop = DocShop(needs_auth=False, ids=ids)
+    out, _, rc = drive(ctx_factory, shop, doc_map(), "C3.6")
+    assert out == [] and "none was requested" in rc.notes["C3.6"][0]
+    assert not [p for p in shop.asked if p.startswith("/invoices")]
+
+
+def test_c3_6_picks_the_matching_id_among_others(ctx_factory):
+    shop = DocShop(needs_auth=False, ids={"id": "7", "bid": "8", "userId": "9", "invoiceId": "1001"})
+    out, _, _ = drive(ctx_factory, shop, doc_map(), "C3.6")
+    assert [d.title for d in out] == ["Private document is reachable without login at /invoices/{id}"]
+    assert {p for p in shop.asked if p.startswith("/invoices")} == {"/invoices/1001"}
+
+
+@pytest.mark.parametrize("seen", [{"logged_in": False}, {"logged_in": True, "host": "files.shop.test"}])
+def test_c3_6_leaves_addresses_that_may_be_somebody_elses(ctx_factory, seen):
+    """Shown to visitors too, or an address on another host: nothing says that document is the account's."""
+    sm = doc_map()
+    sm.endpoints[-1] = seen_invoice(**seen)
+    shop = DocShop(needs_auth=False, ids={})
+    out, _, _ = drive(ctx_factory, shop, sm, "C3.6")
+    assert out == [] and not [p for p in shop.asked if p.startswith("/invoices")]
 
 
 # -- against the running lab ------------------------------------------------------------------
