@@ -249,7 +249,8 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B15 | **C10** chatbot module + **§7** config questionnaire | Tested against a small chatbot built for the lab | |
 | B16 | **Reporter v2:** HTML, severity scoring, `seccheck retest` | A re-test after a fix shows the finding as fixed | |
 | B17 | **Benchmark:** found vs missed on Juice Shop/DVWA, false-positive rate | Scorecard tracked across versions | |
-| B18 | Later: C9 platform modules, scheduled runs, PDF reports, dashboard | — | |
+| B18 | Later: C9 platform modules, scheduled runs, PDF reports, a hosted multi-run dashboard (the B19 console covers a single local run) | — | |
+| B19 | **UI (local web console) — the last step, once the backend is complete and functional:** a start page to load a scope and launch a run, a live run view with the checks grouped into sections (by category) showing each section's progress and pass / finding counts as modules finish, and the final report in-page | The backend is feature-complete, and a run can be started, watched section by section, and its report read, end to end in the browser against a lab target | |
 
 **Scope of B13a (catch-up):** where a carried-forward note below names an earlier step for one of these items, B13a replaces it. It is numbered B13a so that references to B14–B18 stay valid.
 - Order: the logged-in crawl first, because several checks need pages and ids that only appear after login. Then account and access checks (C2.4, C2.5, C2.11, C2.13, C3.3, C3.6, C7.2), then money checks (C4.1, C4.4, C4.5, C4.6, C4.7, C4.11).
@@ -331,6 +332,12 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - **Still deliberately not built:**
   - **C6.4 ReDoS**: detecting it means sending an input crafted to make the server hang — i.e. causing the denial of service the check is about. That conflicts with P2 (detect, never exploit/harm), so it is left out rather than run; a safe version would need a server-side timing signal the tool can't get without triggering the condition.
   - **C6.8 controlled load test**: a deliberate stress ramp. C6.1 already flags a missing rate limit on expensive endpoints from a bounded, capped burst, so the marginal signal is small against the availability risk; left out.
+
+**Planned for B19 (UI — the last step):** the UI is built only after the backend is complete and everything is functional — all check modules, the reporter and the benchmark done — so it is the final step, after B18. It is a small web app served on localhost only (never exposed) that wraps the finished orchestrator and reporter rather than reimplementing them — a view and control surface over the same engine the CLI drives.
+- **Start page:** load or pick a `scope.yaml` (and the §7 config answers from B15), see what the run will and won't do (production vs staging, which categories apply, what is gated), and start it. No new way in — it drives the same `seccheck run` path.
+- **Live run view:** the run broken into sections by check category (C1 exposure/config, C2 auth, C3 access, C4 money, C5 injection, C6 availability, C7 headers/TLS, C8 data, C10 chatbot), each section showing progress and a running pass / finding / not-applicable / skipped count as modules finish. Doubtful-action approvals (R8) surface here for a person to allow or decline, and the kill switch (R6) is a button.
+- **Final report:** the B16 HTML report in-page once the run ends — severity counts, findings, links to redacted evidence — with the Markdown/JSON still written to disk as now.
+- **Safety unchanged:** the UI reads the audit log, gate and spend ledger and lets a person approve, pause or stop; it is not a way around any of them, and it never sends anything the CLI wouldn't. Build order: it is deliberately last — nothing else depends on it, so it is built once the backend is complete and functional, and it embeds the finished B16 HTML report rather than defining its own.
 
 **Carried forward from B1:**
 - ~~C4.4 race tests need parallel bursts, which the global rate limiter spaces out. B12 adds a separate, explicitly capped burst allowance rather than loosening R5.~~ Resolved in B13a: `safety/burst.py` adds the capped burst allowance (`fire_burst`, `BURST_MAX`=5); a `tag(..., burst=True)` request skips only the rate-limiter spacing and still passes scope, permit, budget and audit. C4.4 uses it.
