@@ -55,6 +55,7 @@ from seccheck.checks.auth_session import (
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.models.findings import Finding, Severity
+from seccheck.recon.sitemap import Endpoint
 from seccheck.safety.harm import DESTRUCTIVE_WORDS, looks_destructive
 
 # Caps, so one run's survey stays small whatever the site map holds.
@@ -91,6 +92,25 @@ def _names(kind: str, segment: str) -> bool:
     """True if a path segment names this kind of object: basket -> /basket, /my-baskets, but not /basket-items."""
     found = _WORD_RE.findall(_CAMEL_RE.sub(" ", segment).lower())
     return any(w in (kind, kind + "s", kind + "es") for w in ("".join(found), *found[-1:]))
+
+
+def _own_paths(template: str, ids: dict[str, str]) -> list[tuple[str, str]]:
+    """(path, id): the template's last segment filled with those of an account's ids that fit it.
+
+    The segment before the placeholder says what it holds. An id of any other kind (a basket's id as an
+    invoice number) would be somebody else's object, so it is never used.
+    """
+    last = template.rsplit("/", 1)[-1]
+    if last not in _PLACEHOLDERS or sum(template.count(p) for p in _PLACEHOLDERS) != 1:
+        return []
+    holder = template.split("/")[-2]
+    out = []
+    for key, val in ids.items():
+        k = key.lower()
+        hint = _ID_HINTS.get(k) or (k[:-2] if k.endswith("id") and len(k) > 2 else None)
+        if hint and _names(hint, holder):
+            out.append((template[: -len(last)] + val, val))
+    return out
 
 
 def safe_to_get(path: str) -> bool:
@@ -285,9 +305,10 @@ class AccessControlModule(CheckModule):
                      "accounts, as each account and logged out (GET only; ids only from the test accounts' own data)")  # fmt: skip
         return Survey(a, b, admin, collections, probes, notes)
 
-    def _endpoints(self, rc: RunContext):
+    def _endpoints(self, rc: RunContext, endpoints: list[Endpoint] | None = None):
+        """Those endpoints (default: the APIs) that are on the target itself and safe to GET."""
         host = rc.scope.target.split("://", 1)[-1].split("/", 1)[0]
-        for e in rc.sitemap.api_endpoints():
+        for e in rc.sitemap.api_endpoints() if endpoints is None else endpoints:
             if e.host and e.host != host:
                 continue
             if e.method not in (None, "GET") or not safe_to_get(e.path):
@@ -317,16 +338,9 @@ class AccessControlModule(CheckModule):
 
         # 1. Templated endpoints, filled with an id the owner's own login response gave it.
         for e in self._endpoints(rc):
-            last = e.path.rsplit("/", 1)[-1]
-            if last not in _PLACEHOLDERS or sum(e.path.count(p) for p in _PLACEHOLDERS) != 1:
-                continue
-            holder = e.path.split("/")[-2]  # what the id is an id of; any other id would be somebody else's object
             for owner, other in ((b, a), (a, b)):
-                for key, val in owner.session.ids.items():
-                    k = key.lower()
-                    hint = _ID_HINTS.get(k) or (k[:-2] if k.endswith("id") and len(k) > 2 else None)
-                    if hint and _names(hint, holder):
-                        add(e.path, e.path[: -len(last)] + val, owner, other)
+                for path, _ in _own_paths(e.path, owner.session.ids):
+                    add(e.path, path, owner, other)
 
         # 2. Items one account sees in a listing and the other doesn't: ask for them by id as the other.
         for col in cols:
@@ -592,8 +606,8 @@ class AccessControlModule(CheckModule):
                 return []
             urls = self._document_urls(rc, s)
             if not urls:
-                rc.note("C3.6", "recon found no per-user document link (invoice, order, receipt, export) with a "
-                                "concrete id to test")  # fmt: skip
+                rc.note("C3.6", "found no document link (invoice, order, receipt, export) with an id known to be the "
+                                "test account's own, so none was requested")  # fmt: skip
                 return []
             out: list[FindingDraft] = []
             done: set[str] = set()
@@ -612,8 +626,8 @@ class AccessControlModule(CheckModule):
                 out.append(FindingDraft(
                     title=f"Private document is reachable without login at {template}",
                     severity=Severity.HIGH if weak else Severity.MEDIUM, url=url,
-                    description=f"A document that belongs to the test account was returned to a request with no "
-                                f"session at all. Its link uses the identifier {self._id_shape(ident)}"
+                    description=f"A document the test account gets when it is logged in was returned to a request with "
+                                f"no session at all. Its link uses the identifier {self._id_shape(ident)}"
                                 + (f", which is {weak}, so other customers' documents can be found by changing it. "
                                    if weak else ". ")
                                 + "Neighbouring ids were not requested, to avoid reading real customers' documents.",
@@ -633,7 +647,7 @@ class AccessControlModule(CheckModule):
             return out
 
     def _document_urls(self, rc: RunContext, s: Session) -> list[tuple[str, str, str]]:
-        """(template, url, identifier) for per-user documents the account can reach. GET only."""
+        """(template, url, identifier) for documents that are the account's own, as far as can be told. GET only."""
         base = origin(rc.scope.target)
         out: list[tuple[str, str, str]] = []
         seen: set[str] = set()
@@ -643,15 +657,16 @@ class AccessControlModule(CheckModule):
                 seen.add(path)
                 out.append((template, base + path, ident))
 
-        for e in rc.sitemap.api_endpoints() + [x for x in rc.sitemap.endpoints if not x.api]:
-            if e.method not in (None, "GET") or not (path_words(e.path) & self._DOC_WORDS):
+        for e in self._endpoints(rc, rc.sitemap.api_endpoints() + [x for x in rc.sitemap.endpoints if not x.api]):
+            if not (path_words(e.path) & self._DOC_WORDS):
                 continue
-            last = e.path.rsplit("/", 1)[-1]
-            if last in _PLACEHOLDERS:
-                for key, val in s.ids.items():  # fill the id with one the account actually owns
-                    add(e.path, e.path[: -len(last)] + val, val)
-            elif "{" not in e.path:
-                for ex in e.examples:  # a concrete id recon already saw on this path
+            for path, ident in _own_paths(e.path, s.ids):
+                add(e.path, path, ident)
+            # A concrete address recon saw, if only this account's login brought it up. One that is also shown to
+            # visitors is either public on purpose or somebody else's.
+            if "{" not in e.path and e.logged_in:
+                last = e.path.rsplit("/", 1)[-1]
+                for ex in e.examples:
                     ident = urlsplit(ex).path.rsplit("/", 1)[-1]
                     if ident and ident != last:
                         add(e.path + "/" + ident, urlsplit(ex).path, ident)
