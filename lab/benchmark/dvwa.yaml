@@ -1,0 +1,121 @@
+# Answer key: DVWA at security level "low" (see lab/README.md, "Benchmark").
+# Issues are DVWA's own modules; refs are their folder names under /vulnerabilities/.
+name: dvwa
+app: DVWA (security level low)
+source: DVWA's module list; every module in its menu is either an issue or listed under not_issues
+scope: scope.dvwa.yaml
+# Doubtful actions a benchmark run takes without asking. Lab only: `seccheck benchmark` refuses any other machine.
+pre_approved: [C2.1, C2.3, C2.4, C2.5, C2.11, C2.13, C3.3, C5.3, C5.6, C5.8, C5.9, C6.3, C6.5, C8.7]
+disabled:
+  C5.4: the lab containers can reach the internet, so a real SSRF could leave the lab
+  C5.7: the lab containers can reach the internet, so a real XXE could leave the lab
+  C10: DVWA's assistant would pass our messages on to an AI service outside the lab
+
+issues:
+  - id: sqli
+    title: SQL injection
+    refs: [sqli]
+    found_by: [{check: C5.1, path: /vulnerabilities/sqli/}]
+  - id: xss_r
+    title: Reflected XSS
+    refs: [xss_r]
+    found_by: [{check: C5.2, path: /vulnerabilities/xss_r/}]
+  - id: exec
+    title: Command injection
+    refs: [exec]
+    found_by: [{check: C5.3, path: /vulnerabilities/exec/}]
+  - id: fi
+    title: File inclusion
+    refs: [fi]
+    found_by: [{check: C5.5, path: /vulnerabilities/fi/}]
+  - id: upload
+    title: Unrestricted file upload
+    refs: [upload]
+    found_by: [{check: C5.6, path: /vulnerabilities/upload/}]
+  - id: api
+    title: Old API version returns password hashes
+    refs: [api]
+    found_by:
+      - {check: C1.4, path: "/vulnerabilities/api/v1/user/?"}
+      - {check: C8.1, path: "/vulnerabilities/api/v1/user/?"}
+  - id: open_redirect
+    title: Open redirect
+    refs: [open_redirect]
+    found_by: [{check: C7.5, path: "/vulnerabilities/open_redirect/.*"}]
+  - id: csrf
+    title: Password change without CSRF protection (a GET form)
+    refs: [csrf]
+    found_by: [{check: C7.2, path: /vulnerabilities/csrf/}]
+  - id: brute
+    title: Login form in the brute-force module has no throttling
+    refs: [brute]
+    found_by: [{check: C2.1, path: /vulnerabilities/brute/}]
+  - id: authbypass
+    title: Normal users can open the admin's user list and its data
+    refs: [authbypass]
+    found_by: [{check: C3.2, path: "/vulnerabilities/authbypass/.*"}]
+  - id: sqli_blind
+    title: Blind SQL injection
+    refs: [sqli_blind]
+    found_by: [{check: C5.1, path: /vulnerabilities/sqli_blind/}]
+    gap: the page hides database errors; boolean and time-based payloads are not sent on purpose
+  - id: xss_s
+    title: Stored XSS
+    refs: [xss_s]
+    found_by: [{check: C5.2, path: /vulnerabilities/xss_s/}]
+    gap: not tested on purpose, it would show to real users
+  - id: xss_d
+    title: DOM XSS
+    refs: [xss_d]
+    found_by: [{check: C5.2, path: /vulnerabilities/xss_d/}]
+    gap: it never reaches the server; needs a browser check
+  - id: captcha
+    title: CAPTCHA step can be skipped
+    refs: [captcha]
+    found_by: [{check: C3.5, path: /vulnerabilities/captcha/}]
+    gap: C3.5 (multi-step flow bypass) is not built
+  - id: weak_id
+    title: Predictable session ids
+    refs: [weak_id]
+    gap: C2.6 checks cookie flags, not whether an id can be guessed
+  - id: csp
+    title: Content-Security-Policy allows public script hosts
+    refs: [csp]
+    gap: C7.1 looks at the home page's policy only, and does not judge which hosts it allows
+  - id: javascript
+    title: Token made up by the browser's own JavaScript
+    refs: [javascript]
+    gap: no check; needs somebody to read the script's logic
+  - id: cryptography
+    title: Weak home-made encryption
+    refs: [cryptography]
+    gap: no check
+
+not_issues:
+  ai: needs a key for an outside AI service, which the lab does not have
+
+# Not DVWA modules, but true: each was checked by hand on 2026-12-23.
+also_true:
+  - {check: C1.2, title: ^Response headers reveal software versions, why: Server and X-Powered-By carry version numbers}
+  - {check: C1.2, title: ^Technologies detected, why: it is PHP and Apache}
+  - {check: C2.1, path: /login.php, why: "12 wrong passwords in a row, then the right one still logged in"}
+  - {check: C2.6, title: PHPSESSID, why: the login sets it without HttpOnly and SameSite}
+  - {check: C2.13, path: /login.php, why: admin/password works}
+  - {check: C7.1, path: /, why: none of these headers is sent}
+  - {check: C7.2, path: "/vulnerabilities/(exec|upload|captcha|xss_s)/", why: "these forms run a command, store a file, change the password or post a message, with no token"}
+  - {check: C7.3, path: /, why: no X-Frame-Options and no frame-ancestors}
+  - {check: C7.4, path: "/vulnerabilities/api/.*", why: the API answers with Access-Control-Allow-Origin *}
+
+  - {check: C8.3, title: "^Session theft", why: "an uploaded page runs scripts, and they can read the session cookie"}
+
+false_alarms:
+  - check: C7.2
+    path: /vulnerabilities/weak_id/
+    why: the button only gives the visitor a new demo cookie, so there is nothing to gain by forging it
+  - check: C8.6
+    title: ^Staging site is indexable
+    why: "robots.txt says Disallow: / for everybody, and the site is on this machine only"
+
+features:
+  present: [LOGIN, FORMS, API, FILE_UPLOAD, USER_CONTENT, CHATBOT]
+  absent: [REGISTRATION, PASSWORD_RESET, OTP, OAUTH, CHECKOUT, COUPONS, GIFT_CARDS, LOYALTY, REFUNDS, SUBSCRIPTIONS, TRIALS_REFERRALS, GRAPHQL, WEBSOCKETS]

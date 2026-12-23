@@ -1,4 +1,4 @@
-"""seccheck command line: `validate`, `checks`, `lab` (the local test lab, B4), `evidence` (B5), `recon` (B6), `run` (B7), `tools` (B8), `report` (B9), `config-review` (B15) and `retest` (B16)."""
+"""seccheck command line: `validate`, `checks`, `lab` (the local test lab, B4), `evidence` (B5), `recon` (B6), `run` (B7), `tools` (B8), `report` (B9), `config-review` (B15), `retest` (B16) and `benchmark` (B17)."""
 
 from __future__ import annotations
 
@@ -20,6 +20,9 @@ evidence_app = typer.Typer(add_completion=False, help="Evidence store of a run."
 app.add_typer(evidence_app, name="evidence")
 tools_app = typer.Typer(add_completion=False, help="External scanners (nuclei in a Docker sandbox).")
 app.add_typer(tools_app, name="tools")
+
+bench_app = typer.Typer(add_completion=False, help="Benchmark: found, missed and false alarms on the lab targets.")
+app.add_typer(bench_app, name="benchmark")
 
 LAB_DIR = Path(__file__).resolve().parents[2] / "lab"
 
@@ -501,6 +504,156 @@ def report_cmd(
             env.update(load_env_file(env_file))
     if not _write_report(run_dir, out, formats, _redactor(scope, env)):
         raise typer.Exit(1)
+
+
+def _bench_files():  # noqa: ANN202
+    """(answer keys, history file, scorecard file), or exit."""
+    from seccheck.lab.benchmark import BenchmarkError, load_keys
+
+    folder = LAB_DIR / "benchmark"
+    try:
+        return load_keys(folder), folder / "history.json", folder / "SCORECARD.md"
+    except BenchmarkError as e:
+        typer.secho(str(e), fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from None
+
+
+def _bench_key(keys: dict, target: str):  # noqa: ANN202
+    if target not in keys:
+        typer.secho(f"no answer key for {target!r}; there is one for: {', '.join(keys)}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(2)
+    return keys[target]
+
+
+def _bench_result(keys: dict, history_file: Path, scorecard: Path, run, *, save: bool) -> bool:  # noqa: ANN001
+    """Score a run, compare it with the last recorded one, save it if asked. False if something got worse."""
+    from seccheck.lab.benchmark import History, IssueStatus, compare, pct, render_scorecard, score
+
+    key = keys[run.target]
+    history = History.load(history_file)
+    before = next((r for r in reversed(history.runs) if r.target == run.target and r.run_id != run.run_id), None)
+    s = score(run, key)
+    typer.secho(f"{key.app}, run {run.run_id} ({run.version} {run.commit})", bold=True)
+    typer.echo(f"  found:        {s.count(IssueStatus.FOUND)} of {len(s.issues)} known issues ({pct(s.found_share)}); "
+               f"{pct(s.covered_share)} of those a check covers")
+    for status in (IssueStatus.MISSED, IssueStatus.NOT_RUN):
+        for i in s.issues:
+            if i.status is status:
+                typer.secho(f"  {status.value + ':':<13} {i.issue.title}" + (f" ({i.note})" if i.note else ""), fg=typer.colors.YELLOW)
+    typer.echo(f"  known gaps:   {s.count(IssueStatus.GAP)}")
+    typer.echo(f"  false alarms: {len(s.false)} of {len(s.true) + len(s.false)} judged findings ({pct(s.false_share)})")
+    for f, why in s.false:
+        typer.secho(f"    {f.check:<6} {f.title} ({f.path}): {why}", fg=typer.colors.YELLOW)
+    for f in s.unreviewed:
+        typer.secho(f"  unreviewed:   {f.check:<6} {f.title} ({f.path})", fg=typer.colors.YELLOW)
+    if s.unreviewed:
+        typer.echo(f"  check each unreviewed finding by hand, then add it to also_true or false_alarms in lab/benchmark/{run.target}.yaml")
+    for cid, why in s.crashed.items():
+        typer.secho(f"  crashed:      {cid} {why}", fg=typer.colors.RED)
+    typer.echo(f"  recon:        missed {', '.join(s.features_missed) or 'nothing'}; wrongly saw {', '.join(s.features_wrong) or 'nothing'}")
+    worse: list[str] = []
+    if before is not None:
+        change = compare(score(before, key), s)
+        worse = change.worse
+        typer.echo(f"  compared with {before.date:%Y-%m-%d} ({before.version} {before.commit}):" + ("" if change.better or worse else " no change"))
+        for t in worse:
+            typer.secho(f"    worse:  {t}", fg=typer.colors.RED)
+        for t in change.better:
+            typer.secho(f"    better: {t}", fg=typer.colors.GREEN)
+    if save:
+        history.add(run)
+        history.save(history_file)
+        scorecard.write_text(render_scorecard(keys, history), encoding="utf-8", newline="\n")
+        typer.secho(f"recorded; scorecard: {scorecard}", fg=typer.colors.GREEN)
+    return not worse
+
+
+@bench_app.command("run")
+def benchmark_run(
+    targets: list[str] = typer.Argument(None, help="Lab targets, e.g. dvwa juiceshop (default: all)"),
+    save: bool = typer.Option(False, "--record", help="Add the result to lab/benchmark/history.json and SCORECARD.md"),
+    label: str = typer.Option("", help="A short name for this version in the scorecard, e.g. B17"),
+    env_file: Path = typer.Option(LAB_DIR / ".env.lab", help="Lab test-account credentials (written by `seccheck lab up`)"),
+    runs_dir: Path = typer.Option(Path("runs"), help="Where run folders are created"),
+) -> None:
+    """Full run against the lab, scored against the answer key. Doubtful actions in the key are approved: lab only. Exit code 1 if worse than the last recorded run."""
+    from seccheck.checks.base import ModuleRegistry, installed_modules
+    from seccheck.lab.benchmark import BenchmarkError, benchmark_scope, git_commit, record, unusable
+    from seccheck.lab.setup import LabError
+    from seccheck.orchestrator import run_orchestrator
+    from seccheck.safety import NoApprover, SafetyContext
+
+    keys, history_file, scorecard = _bench_files()
+    names = list(targets or keys)
+    for name in names:
+        _bench_key(keys, name)
+    # Before the runs: what is on disk now is what runs.
+    commit = git_commit(LAB_DIR.parent)
+    ok = True
+    for name in names:
+        lab_scope, env = _scope_for_run(LAB_DIR / keys[name].scope, env_file)
+        try:
+            scope = benchmark_scope(lab_scope, keys[name])
+        except (LabError, ValueError) as e:
+            typer.secho(str(e), fg=typer.colors.RED, err=True)
+            raise typer.Exit(1) from None
+        ctx = SafetyContext.create(scope, runs_dir=runs_dir)
+        ctx.kill.install_sigint()
+        typer.echo(f"run {ctx.run_id}: benchmark of {scope.target}; to stop, press Ctrl+C or create {ctx.run_dir / 'STOP'}")
+        try:
+            result = asyncio.run(run_orchestrator(ctx, registry=ModuleRegistry(installed_modules()), env=env, approver=NoApprover()))
+        finally:
+            ctx.close()
+        if why := unusable(result):
+            typer.secho(f"{name}: not scored, {why}", fg=typer.colors.RED, err=True)
+            ok = False
+            if result.stopped:
+                break
+            continue
+        try:
+            ok &= _bench_result(keys, history_file, scorecard, record(name, result, commit=commit, label=label), save=save)
+        except BenchmarkError as e:
+            typer.secho(str(e), fg=typer.colors.RED, err=True)
+            ok = False
+    if not ok:
+        raise typer.Exit(1)
+
+
+@bench_app.command("score")
+def benchmark_score(
+    run_dir: Path = typer.Argument(..., help="A finished benchmark run's folder"),
+    target: str = typer.Option(..., help="Which answer key: dvwa or juiceshop"),
+) -> None:
+    """Score a finished run again, e.g. after editing the answer key. Sends and records nothing."""
+    from seccheck.lab.benchmark import BenchmarkError, record, unusable
+    from seccheck.models.run import RunResult
+
+    keys, history_file, scorecard = _bench_files()
+    key = _bench_key(keys, target)
+    try:
+        result = RunResult.load(run_dir / "results.json")
+        if result.target.rstrip("/") != load_scope(LAB_DIR / key.scope).target.rstrip("/"):
+            raise BenchmarkError(f"{run_dir} is a run of {result.target}, not of {target}")
+        if why := unusable(result):
+            raise BenchmarkError(f"not scored, {why}")
+        _bench_result(keys, history_file, scorecard, record(target, result), save=False)
+    except (OSError, ValueError, BenchmarkError) as e:
+        typer.secho(str(e), fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from None
+
+
+@bench_app.command("scorecard")
+def benchmark_scorecard() -> None:
+    """Write lab/benchmark/SCORECARD.md again from the recorded runs and the current answer keys. Sends nothing."""
+    from seccheck.lab.benchmark import BenchmarkError, History, render_scorecard
+
+    keys, history_file, scorecard = _bench_files()
+    try:
+        scorecard.write_text(render_scorecard(keys, History.load(history_file)), encoding="utf-8", newline="\n")
+    except BenchmarkError as e:
+        typer.secho(str(e), fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from None
+    typer.secho(f"written: {scorecard}", fg=typer.colors.GREEN)
 
 
 @tools_app.command("nuclei-setup")

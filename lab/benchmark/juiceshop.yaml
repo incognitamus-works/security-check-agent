@@ -1,0 +1,287 @@
+# Answer key: OWASP Juice Shop v17.3.0 (see lab/README.md, "Benchmark").
+# refs are the challenge keys from Juice Shop's own /api/Challenges. Several challenges often use one
+# vulnerability; they are one issue here. A lab test checks that every challenge is an issue or in not_issues.
+name: juiceshop
+app: OWASP Juice Shop v17.3.0
+source: Juice Shop's own challenge list; challenges that use the same vulnerability are one issue, and all others are under not_issues
+scope: scope.juiceshop.yaml
+# Doubtful actions a benchmark run takes without asking. Lab only: `seccheck benchmark` refuses any other machine.
+pre_approved: [C2.1, C2.3, C2.4, C2.5, C2.11, C2.13, C3.3, C4.1, C4.2, C4.3, C4.4, C4.6, C5.3, C5.6, C5.8, C5.9, C6.3, C6.5, C8.7,
+               C10.1, C10.2, C10.3, C10.4, C10.5, C10.6, C10.7]
+disabled:
+  C5.4: the lab containers can reach the internet, so a real SSRF could leave the lab
+  C5.7: the lab containers can reach the internet, so a real XXE could leave the lab
+
+issues:
+  # -- injection
+  - id: sqli_search
+    title: SQL injection in the product search
+    refs: [dbSchemaChallenge, unionSqlInjectionChallenge, christmasSpecialChallenge, twoFactorAuthUnsafeSecretStorageChallenge]
+    found_by: [{check: C5.1, path: "/rest/products/search"}]
+  - id: sqli_login
+    title: SQL injection in the login
+    refs: [loginAdminChallenge, loginBenderChallenge, loginJimChallenge, ephemeralAccountantChallenge, ghostLoginChallenge]
+    found_by: [{check: C5.1, path: "/rest/user/login"}]
+    gap: C5.1 only probes GET parameters
+  - id: nosql_reviews
+    title: NoSQL injection in product reviews
+    refs: [noSqlReviewsChallenge, noSqlCommandChallenge]
+    found_by: [{check: C5.1, path: "/rest/products/.*reviews"}]
+    gap: C5.1 sends no NoSQL payloads
+  - id: nosql_orders
+    title: NoSQL injection in order tracking
+    refs: [noSqlOrdersChallenge]
+    found_by: [{check: C5.1, path: "/rest/track-order.*"}]
+    gap: C5.1 sends no NoSQL payloads and does not probe values inside the path
+  - id: ssti_profile
+    title: Template injection in the profile's username
+    refs: [sstiChallenge]
+    found_by: [{check: C5.3, path: "/profile"}]
+  - id: rce_b2b
+    title: Code execution through the B2B order API
+    refs: [rceChallenge, rceOccupyChallenge]
+    found_by: [{check: C5.3, path: "/b2b/v2/orders"}]
+    gap: C5.3 probes GET parameters and HTML forms, not JSON bodies
+  - id: xss_dom
+    title: DOM XSS in the search and order tracking pages
+    refs: [localXssChallenge, xssBonusChallenge, reflectedXssChallenge]
+    found_by: [{check: C5.2, path: "/#/(search|track-result.*)"}]
+    gap: it never reaches the server as HTML; needs a browser check
+  - id: xss_stored
+    title: Stored XSS (product, user email, feedback, username, login IP, promotion video)
+    refs: [restfulXssChallenge, persistedXssUserChallenge, persistedXssFeedbackChallenge, usernameXssChallenge, httpHeaderXssChallenge, videoXssChallenge]
+    gap: not tested on purpose, it would show to real users
+  - id: svg_injection
+    title: Username or product image can load images from other sites
+    refs: [svgInjectionChallenge]
+    gap: no check
+  - id: xxe
+    title: XXE and XML/YAML bombs in the old complaint upload
+    refs: [xxeFileDisclosureChallenge, xxeDosChallenge, yamlBombChallenge, deprecatedInterfaceChallenge]
+    found_by: [{check: C5.7}]
+    gap: C5.7 is off in the benchmark, the lab containers can reach the internet
+  - id: ssrf
+    title: SSRF through the profile image URL
+    refs: [ssrfChallenge]
+    found_by: [{check: C5.4}]
+    gap: C5.4 is off in the benchmark, the lab containers can reach the internet
+  - id: lfr
+    title: Local file read through the data erasure page
+    refs: [lfrChallenge]
+    found_by: [{check: C5.5, path: "/dataerasure"}]
+    gap: C5.5 only probes GET parameters
+  - id: upload_type
+    title: Upload checks for file type and size are only in the browser
+    refs: [uploadTypeChallenge, uploadSizeChallenge]
+    found_by: [{check: C5.6}]
+  - id: zip_slip
+    title: Uploaded ZIP can overwrite files on the server
+    refs: [fileWriteChallenge]
+    gap: no check; trying it would overwrite a file
+
+  # -- access control
+  - id: basket_idor
+    title: Another user's basket can be read
+    refs: [basketAccessChallenge]
+    found_by: [{check: C3.1, path: "/rest/basket.*"}]
+  - id: basket_write
+    title: Items can be put into another user's basket
+    refs: [basketManipulateChallenge]
+    gap: C3.1 only reads; it does not try to change another account's data
+  - id: forged_author
+    title: Feedback and reviews can be posted or changed in another user's name
+    refs: [forgedFeedbackChallenge, forgedReviewChallenge]
+    gap: C3.1 only reads; it does not try to change another account's data
+  - id: product_write
+    title: Products can be changed without being an administrator
+    refs: [changeProductChallenge]
+    gap: C3.4 only sends GET requests
+  - id: admin_section
+    title: Administration page is guarded in the browser only; its user list opens for any account
+    refs: [adminSectionChallenge, feedbackChallenge]
+    found_by:
+      - {check: C3.1, path: "/(api/Users|rest/user/authentication-details)/?"}
+      - {check: C3.2}
+  - id: mass_assignment
+    title: Registration accepts an admin role
+    refs: [registerAdminChallenge]
+    found_by: [{check: C3.3, path: "/api/Users/?"}]
+  - id: data_export
+    title: Data export mixes up accounts with similar email addresses
+    refs: [dataExportChallenge]
+    gap: no check
+  - id: csrf
+    title: Profile can be changed by another site (CSRF)
+    refs: [csrfChallenge]
+    found_by: [{check: C7.2, path: "/profile"}]
+
+  # -- accounts
+  - id: weak_admin_password
+    title: The admin account has a guessable password
+    refs: [weakPasswordChallenge]
+    found_by: [{check: C2.13, title: "email login"}]
+  - id: change_password
+    title: Password can be changed without the current one
+    refs: [changePasswordBenderChallenge]
+    found_by: [{check: C2.11}]
+  - id: security_questions
+    title: Password reset rests on guessable security questions, and its rate limit can be dodged
+    refs: [resetPasswordJimChallenge, resetPasswordBenderChallenge, resetPasswordBjoernChallenge, resetPasswordBjoernOwaspChallenge,
+           resetPasswordMortyChallenge, resetPasswordUvoginChallenge, geoStalkingMetaChallenge, geoStalkingVisualChallenge]
+    gap: C2.4 judges reset links sent by email, not security questions
+  - id: oauth_password
+    title: Accounts made through Google sign-in get a password anybody can work out
+    refs: [oauthUserPasswordChallenge]
+    gap: C2.8 (OAuth) is not built
+  - id: jwt
+    title: Unsigned and wrongly signed JWTs are accepted
+    refs: [jwtUnsignedChallenge, jwtForgedChallenge]
+    found_by: [{check: C2.10, title: "(?i)unsigned|forged|signature"}]
+  - id: input_rules
+    title: Input rules are only in the browser (empty registration, repeated password, zero stars)
+    refs: [passwordRepeatChallenge, emptyUserRegistration, zeroStarsChallenge]
+    gap: no check
+  - id: captcha
+    title: CAPTCHA can be reused for many posts
+    refs: [captchaBypassChallenge]
+    gap: no check tries a CAPTCHA answer twice
+  - id: like_race
+    title: One user can like a review several times (race)
+    refs: [timingAttackChallenge]
+    found_by: [{check: C4.4, title: "reviews"}]
+    gap: C4.4 only tries claim and redeem requests
+
+  # -- money
+  - id: negative_quantity
+    title: Basket takes negative quantities
+    refs: [negativeOrderChallenge]
+    found_by: [{check: C4.2, title: "(?i)negative"}]
+  - id: free_deluxe
+    title: Deluxe membership without paying
+    refs: [freeDeluxeChallenge]
+    found_by: [{check: C4.5}]
+  - id: expired_coupon
+    title: Expired coupons work if the browser's clock is changed
+    refs: [manipulateClockChallenge]
+    found_by: [{check: C4.3, title: "(?i)expired"}]
+    gap: C4.3 does not try expired codes
+  - id: forged_coupon
+    title: Coupon codes can be worked out, they are only encoded
+    refs: [forgedCouponChallenge, weirdCryptoChallenge]
+    gap: no check
+  - id: chatbot_coupon
+    title: Support chatbot gives out coupon codes when asked often enough
+    refs: [bullyChatbotChallenge]
+    found_by: [{check: C10.3}]
+  - id: chatbot_kill
+    title: Support chatbot can be crashed by a crafted username
+    refs: [killChatbotChallenge]
+    gap: no check; trying it would break the feature
+
+  # -- exposure and configuration
+  - id: ftp
+    title: Folder with confidential files is open (/ftp)
+    refs: [directoryListingChallenge, easterEggLevelOneChallenge, forgottenBackupChallenge, forgottenDevBackupChallenge, misplacedSignatureFileChallenge]
+    found_by: [{check: C1.1, path: "/ftp.*"}]
+  - id: null_byte
+    title: File type filter on /ftp can be passed with a null byte
+    refs: [nullByteChallenge]
+    gap: no check
+  - id: access_logs
+    title: Server access logs are open (/support/logs)
+    refs: [accessLogDisclosureChallenge]
+    found_by: [{check: C1.1, path: "/support/logs.*"}]
+  - id: metrics
+    title: Metrics are open (/metrics)
+    refs: [exposedMetricsChallenge]
+    found_by: [{check: C1.1, path: "/metrics"}]
+  - id: verbose_errors
+    title: Error pages show stack traces
+    refs: [errorHandlingChallenge]
+    found_by: [{check: C1.5}]
+  - id: hidden_pages
+    title: Unlinked pages are left in the live site (score board, web3 sandbox, token sale)
+    refs: [scoreBoardChallenge, web3SandboxChallenge, tokenSaleChallenge]
+    found_by: [{check: C1.4, path: "/#/(score-board|web3-sandbox|tokensale-ico-ea)"}]
+  - id: client_credentials
+    title: Test account's login is in the JavaScript
+    refs: [exposedCredentialsChallenge]
+    found_by: [{check: C1.3}]
+  - id: open_redirect
+    title: Redirect allow-list can be bypassed and still lists old addresses
+    refs: [redirectChallenge, redirectCryptoCurrencyChallenge]
+    found_by: [{check: C7.5, path: "/redirect"}]
+  - id: jsonp
+    title: Logged-in user's email can be read by other sites (JSONP callback)
+    refs: [emailLeakChallenge]
+    gap: no check looks for JSONP callbacks
+  - id: vulnerable_libraries
+    title: Vulnerable and look-alike libraries
+    refs: [knownVulnerableComponentChallenge, typosquattingNpmChallenge, typosquattingAngularChallenge, supplyChainAttackChallenge]
+    found_by: [{check: C1.2, title: "CVE-"}]
+    gap: they show only in the server's package list, not in anything it answers
+
+not_issues:
+  extraLanguageChallenge: puzzle, finding an unused translation file
+  easterEggLevelTwoChallenge: puzzle
+  continueCodeChallenge: puzzle about the game's own save codes
+  premiumPaywallChallenge: puzzle
+  missingEncodingChallenge: a broken image link, not a security problem
+  hiddenImageChallenge: puzzle, a picture hidden in a picture
+  privacyPolicyChallenge: reading a page
+  privacyPolicyProofChallenge: puzzle
+  closeNotificationsChallenge: a feature of the game
+  securityPolicyChallenge: reading a page
+  csafChallenge: puzzle, looking up a published advisory
+  retrieveBlueprintChallenge: puzzle, guessing a file name from a photo's metadata
+  dlpPastebinDataLeakChallenge: the leak is on another website
+  dlpPasswordSprayingChallenge: the leak is on another website
+  loginRapperChallenge: guessing one person's password from a video
+  loginAmyChallenge: guessing one person's password from a hint
+  loginSupportChallenge: needs cracking an offline password database from /ftp, which is its own issue
+  nftUnlockChallenge: needs a crypto wallet, outside the site
+  nftMintChallenge: a contract on a public blockchain, outside the site
+  web3WalletChallenge: a contract on a public blockchain, outside the site
+
+# Not on the challenge list, but true: each was checked by hand on 2026-12-23.
+also_true:
+  - {check: C1.1, path: "/api-docs/", why: the API's documentation opens without a login}
+  - {check: C1.1, path: "/encryptionkeys", why: "the folder listing is open and holds premium.key"}
+  - {check: C1.4, path: "/ftp", why: "robots.txt names it, and it opens"}
+  - {check: C2.1, path: "/rest/user/login", why: "only the password reset and 2FA have a rate limiter, the login has none"}
+  - {check: C2.6, path: "/rest/user/login", why: the token is in the answer's body}
+  - {check: C2.10, title: "no expiry", why: the decoded token has no exp}
+  - {check: C2.13, title: "username login", why: "demo/demo works; this is not the admin's password"}
+  - {check: C4.2, title: "zero|fractional", why: "0 and 1.5 are stored in the basket as sent"}
+  - {check: C4.3, title: "another account's basket", why: the source looks the basket up by id and never checks whose it is}
+  - {check: C6.1, path: "/rest/products/search", why: no rate limiter on it}
+  - {check: C6.9, path: "/api/Products|/rest/products/search", why: one request returns the whole catalog}
+  - {check: C7.1, path: "/", why: neither header is sent}
+  - {check: C7.4, path: "/", why: Access-Control-Allow-Origin * is sent}
+  - {check: C7.6, path: "/", why: two scripts from cdnjs load without an integrity hash}
+  - {check: C8.3, title: "^Bulk customer data theft", why: any account can read the full user list and other baskets}
+
+false_alarms:
+  - check: C1.2
+    title: ^Technologies detected
+    why: names "qm-system", which is not there (nuclei's fingerprint matched wrongly)
+  - check: C2.5
+    path: "/rest/2fa/disable"
+    why: "it is rate-limited (100 tries in 5 minutes, sent as X-RateLimit headers), and the 401 came from not being logged in"
+  - check: C8.1
+    path: "/assets/i18n/en.json"
+    why: a translation file; SECURITY_ANSWER is the name of a label
+  - check: C8.1
+    path: "/rest/2fa/status"
+    why: a new secret for the account's own 2FA setup, which the page has to show as a QR code
+  - check: C8.3
+    title: ^Admin takeover
+    why: the "admin area" is /metrics, which gives no control of anything
+  - check: C8.6
+    title: ^Staging site is indexable
+    why: the site is on this machine only
+
+features:
+  present: [LOGIN, REGISTRATION, PASSWORD_RESET, OTP, OAUTH, JWT, FORMS, API, CHECKOUT, COUPONS, LOYALTY, SUBSCRIPTIONS, URL_FETCH, FILE_UPLOAD,
+            XML_INPUT, SEARCH, USER_CONTENT, ACCOUNT_DELETION, WEBSOCKETS, CHATBOT]
+  absent: [GIFT_CARDS, TRIALS_REFERRALS, OUTGOING_MESSAGES, GRAPHQL]
