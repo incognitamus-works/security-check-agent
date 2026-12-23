@@ -16,6 +16,7 @@ import pytest
 
 from seccheck.checks.account import ATTACKER_HOST, DEFAULT_LOGINS, OTP_ATTEMPTS, AccountModule
 from seccheck.checks.applicability import Feature
+from seccheck.checks.base import NotApplicableError
 from seccheck.evidence import EvidenceStore, verify_evidence
 from seccheck.lab.inbox import TestInbox
 from seccheck.recon.sitemap import Endpoint, Flow, Form, FormField, SiteMap
@@ -325,3 +326,43 @@ def test_dvwa_default_account_found(ctx_factory):
     c213 = [f for f in res.findings if f.check_id == "C2.13"]
     assert c213 and any("default_credentials" in f.tags for f in c213), [f.title for f in res.findings]
     assert verify_evidence(ctx.run_dir / "evidence.sqlite", [env["SC_DVWA_ADMINPASS"]]) == []
+
+
+def otp_run(ctx_factory, answer, endpoints=("POST /rest/2fa/verify",)):
+    asked = []
+
+    def site(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return answer(request)
+
+    sm = site_map("https://shop.test", Feature.LOGIN, Feature.OTP)
+    sm.flows.append(Flow(kind="otp", endpoints=list(endpoints)))
+    out, _, rc = drive(ctx_factory, site, sm, lambda rc: AccountModule().run("C2.5", rc))
+    return out, " ".join(rc.notes.get("C2.5", [])), asked
+
+
+def test_c2_5_not_logged_in_is_not_a_wrong_code(ctx_factory):
+    out, notes, _ = otp_run(ctx_factory, lambda r: httpx.Response(401, json={"error": "No Authorization header was found"}))
+    assert out == [] and "not assessed" in notes
+
+
+@pytest.mark.parametrize("headers", [{"X-RateLimit-Limit": "100"}, {"RateLimit": "limit=20, remaining=19, reset=60"},
+                                     {"RateLimit-Policy": '"login";q=50;w=60'}])  # fmt: skip
+def test_c2_5_announced_limit_counts(ctx_factory, headers):
+    out, notes, _ = otp_run(ctx_factory, lambda r: httpx.Response(401, json={"error": "invalid code"}, headers=headers))
+    assert out == [] and "announces a limit" in notes
+
+
+def test_c2_5_a_very_high_limit_does_not_count(ctx_factory):
+    out, _, _ = otp_run(ctx_factory, lambda r: httpx.Response(401, json={"error": "invalid code"}, headers={"X-RateLimit-Limit": "50000"}))
+    assert [d.title for d in out] == ["One-time codes can be guessed without limit"]
+
+
+def test_c2_5_uses_the_endpoint_that_checks_codes(ctx_factory):
+    def wrong(_):
+        return httpx.Response(400, json={"error": "The code is incorrect"})
+
+    out, _, asked = otp_run(ctx_factory, wrong, ("POST /account/otp/disable", "POST /account/otp/send", "POST /account/otp/verify"))
+    assert len(out) == 1 and set(asked) == {"/account/otp/verify"}
+    with pytest.raises(NotApplicableError):
+        otp_run(ctx_factory, wrong, ("POST /rest/2fa/disable", "POST /rest/2fa/setup"))

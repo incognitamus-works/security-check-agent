@@ -33,7 +33,7 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 # Path words that mean "this request does something", even on GET. Matched as whole words.
 DESTRUCTIVE_WORDS = frozenset({
-    "delete", "remove", "destroy", "drop", "truncate", "wipe", "purge", "erase",
+    "delete", "remove", "destroy", "drop", "truncate", "wipe", "purge", "erase", "erasure", "deletion",
     "unsubscribe", "deactivate", "cancel", "refund", "void",
 })  # fmt: skip
 

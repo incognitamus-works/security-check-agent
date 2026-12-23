@@ -392,9 +392,21 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - **C3.6 crashed on Juice Shop** (missing import), which the mock tests had not shown. Fixed; the scorecard now lists crashed checks.
 - **Limits:** both targets are vulnerable on purpose, so the false-alarm rate says little about a well-kept site. Earlier runs leave accounts and files in the lab, which can change a later result slightly.
 
-**What the first scorecard says to fix** (not done in B17, so that it stays a measurement):
+**What the first scorecard says to fix** (not done in B17, so that it stays a measurement); B17a below fixed most of it):
 - **False alarms:** C2.5 takes a 401 for "wrong code, no limit" although the answer carries rate-limit headers; C8.1 reads a translation file as leaked data; the "admin takeover" chain accepts any C1.1 finding, such as `/metrics`, as an admin area; C8.6 judges a site on this machine and ignores `Disallow: /`; C7.2 flags forms that change nothing.
 - **Misses:** C7.5 finds neither target's open redirect; C7.2 skips forms sent with GET; C2.1 tests only the main login; on Juice Shop, recon ties no sign-up, upload or profile form to the checks that need them (C3.3, C5.6, C7.2), and asks the chatbot at the wrong address.
+
+**Decided in B17a (fixes from the first scorecard):** general causes only; no path or name of a lab application is in the code.
+- **C2.5** tests an address that checks codes, never one that switches 2FA on or off. A refusal that doesn't say the code was wrong proves nothing, so it is "not assessed". An announced limit of up to 1000 tries per window counts as a limit.
+- **C8.1** skips translation files (many texts and nothing else), and a 2FA secret only while the same answer says 2FA is still off.
+- **C8.3** "admin takeover" needs a real admin area (C3.2, or a C1.1 finding tagged as an admin panel).
+- **C8.6** does not judge pages as indexable on this machine or an internal network, or when `robots.txt` closes the whole site to everyone.
+- **C1.2** leaves out nuclei's FingerprintHub template: it names products from one loose word each.
+- **C7.5** needs the links that redirect, so recon now keeps them. It also tries an outside address that carries an allowed one inside, which gets past allow-lists that only search the value.
+- **C7.2** covers GET forms that set a password or whose address names a change, if the HTML writes the method out. `SameSite=Lax` does not protect those.
+- **Recon** resolves addresses a script builds from a class field (`this.host + "/x"`) and keeps the field names sent with them.
+- **C3.1** used a basket's id as the id of a basket *item*, and so read a third customer's item. An id is now only used where the path names that kind of object. The better recon had brought this up.
+- **Still open:** C7.2 flags DVWA's `weak_id` form. From outside, a form without fields that only sets a cookie looks the same as one that deletes something, so there is no safe rule. C10 finds Juice Shop's chatbot but not the value its `action` field needs (`chatbot.extra_fields` in `scope.yaml` is for that). C3.6 still fills any id of the account into document addresses.
 
 **Planned for B19 (UI — the last step):** the UI is built only after the backend is complete and everything is functional — all check modules, the reporter and the benchmark done — so it is the final step, after B18. It is a small web app served on localhost only (never exposed) that wraps the finished orchestrator and reporter rather than reimplementing them — a view and control surface over the same engine the CLI drives.
 - **Start page:** load or pick a `scope.yaml` (and the §7 config answers from B15), see what the run will and won't do (production vs staging, which categories apply, what is gated), and start it. No new way in — it drives the same `seccheck run` path.

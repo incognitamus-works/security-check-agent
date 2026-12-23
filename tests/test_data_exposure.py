@@ -15,7 +15,7 @@ import pytest
 
 from seccheck.checks.applicability import Feature
 from seccheck.checks.base import NotApplicableError
-from seccheck.checks.data_exposure import DataExposureModule, scan_sensitive
+from seccheck.checks.data_exposure import DataExposureModule, blocks_everyone, scan_sensitive
 from seccheck.recon.sitemap import Endpoint, Page, SiteMap
 from seccheck.safety import ApprovalAnswer, CallbackApprover, HarmGate
 from seccheck.safety.net import make_http_client
@@ -53,6 +53,25 @@ def drive(ctx_factory, site, sm, check, *, env=ENV, scope_kw=None):
 def test_scanner_finds_secrets_and_pii_but_not_empty():
     secret, pii = scan_sensitive({"id": 1, "password": "x", "cardNumber": "4111", "cvv": "", "note": "hi"})
     assert secret == {"password"} and pii == {"cardNumber"}  # empty cvv ignored
+
+
+def test_scanner_ignores_translation_files_only():
+    labels = {f"LABEL_{i}": f"Text number {i} for people" for i in range(25)}
+    assert scan_sensitive(labels | {"SECURITY_ANSWER": "Answer", "PASSWORD": "Password"}) == (set(), set())
+    # Anything else in it, or no texts to speak of, and it is data again.
+    assert scan_sensitive(labels | {"id": 7, "password": "x"})[0] == {"password"}
+    config = {f"key{i}": f"value{i}" for i in range(25)} | {"password": "x"}
+    assert scan_sensitive(config)[0] == {"password"}
+
+
+def test_scanner_allows_a_two_factor_secret_only_during_setup():
+    secret = {"secret": "JBSWY3DPEHPK3PXP", "email": USER}
+    assert scan_sensitive({"setup": False, **secret}, "/account/2fa") == (set(), set())
+    assert scan_sensitive({"data": {"enabled": False, "totpSecret": "JBSWY3DP"}}) == (set(), set())
+    assert scan_sensitive({"setup": True, **secret}, "/account/2fa")[0] == {"secret"}  # already on: a leak
+    assert scan_sensitive(secret, "/account/2fa")[0] == {"secret"}  # nothing says it is still off
+    assert scan_sensitive({"enabled": False, **secret}, "/api/webhooks")[0] == {"secret"}  # another kind of secret
+    assert scan_sensitive({"enabled": False, "password": "x"}, "/account/2fa")[0] == {"password"}
 
 
 def test_scanner_walks_nested_and_lists():
@@ -316,3 +335,33 @@ def test_c8_8_not_applicable_without_export_endpoint(ctx_factory):
 def test_c8_8_not_applicable_without_user_account(ctx_factory):
     with pytest.raises(NotApplicableError):
         drive(ctx_factory, export_account_shop(body={"email": USER}), export_account_map(), "C8.8", env={})
+
+
+@pytest.mark.parametrize("target", ["http://127.0.0.1:3000", "http://localhost:3000", "http://10.0.0.5"])
+def test_c8_6_does_not_judge_an_address_search_engines_cannot_reach(ctx_factory, target):
+    host = target.split("//")[1].split(":")[0]
+    out, _, rc, _ = drive(ctx_factory, seo_shop(home_noindex=False), site_map(target), "C8.6",
+                          scope_kw={"target": target, "allowed_hosts": [host], "allow_internal_addresses": True})  # fmt: skip
+    assert out == [] and "judged on the deployed site" in rc.notes["C8.6"][0]
+
+
+def test_c8_6_quiet_when_robots_keeps_everyone_out(ctx_factory):
+    shop = seo_shop(robots="User-agent: *\nDisallow: /\n", home_noindex=False)
+    out, _, rc, _ = drive(ctx_factory, shop, seo_map(), "C8.6")
+    assert out == [] and any("Disallow: /" in n for n in rc.notes["C8.6"])
+
+
+@pytest.mark.parametrize(
+    "robots, everyone",
+    [
+        ("User-agent: *\nDisallow: / # all\n", True),
+        ("User-agent: a\nUser-agent: *\nDisallow: /\n", True),
+        ("User-agent: *\nDisallow: /cart\n", False),
+        ("User-agent: *\nDisallow: /\nAllow: /public\n", False),
+        ("User-agent: Googlebot\nDisallow:\n\nUser-agent: *\nDisallow: /\n", False),
+        ("User-agent: badbot\nDisallow: /\n", False),
+        ("", False),
+    ],
+)
+def test_blocks_everyone(robots, everyone):
+    assert blocks_everyone(robots) is everyone

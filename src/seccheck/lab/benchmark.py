@@ -52,11 +52,12 @@ class _Strict(BaseModel):
 
 
 class Matcher(_Strict):
-    """Which findings are meant: the check, and optionally its URL path (whole) and title (part), as regular expressions."""
+    """Which findings are meant: the check, and optionally its URL path (whole), title and description (part), as regular expressions."""
 
     check: str
     path: str | None = None
     title: str | None = None
+    detail: str | None = None  # for a finding whose title says too little, such as a list of technologies
 
     @field_validator("check")
     @classmethod
@@ -65,7 +66,7 @@ class Matcher(_Strict):
             raise ValueError(f"unknown check id {v!r}")
         return v
 
-    @field_validator("path", "title")
+    @field_validator("path", "title", "detail")
     @classmethod
     def _regex(cls, v: str | None) -> str | None:
         if v is not None:
@@ -80,6 +81,7 @@ class Matcher(_Strict):
             f.check == self.check
             and (self.path is None or re.fullmatch(self.path, f.path) is not None)
             and (self.title is None or re.search(self.title, f.title) is not None)
+            and (self.detail is None or re.search(self.detail, f.detail) is not None)
         )
 
 
@@ -176,6 +178,7 @@ class RecordedFinding(_Strict):
     check: str
     title: str
     path: str
+    detail: str = ""  # start of the description
     severity: str
     status: VerificationStatus
 
@@ -243,7 +246,7 @@ def record(target: str, result: RunResult, *, commit: str = "unknown", label: st
         minutes=round((result.finished_at - result.started_at).total_seconds() / 60, 1),
         requests=result.requests_sent, logged_in=result.recon.logged_in,
         findings=[
-            RecordedFinding(check=f.check_id, title=f.title, path=_path(f.url),
+            RecordedFinding(check=f.check_id, title=f.title, path=_path(f.url), detail=f.description[:300],
                             severity=f.severity.value, status=f.status)
             for f in result.findings
         ],

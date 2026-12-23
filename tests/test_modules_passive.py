@@ -329,6 +329,8 @@ def test_open_service_port(ctx_factory, monkeypatch):
 
 
 NUCLEI_LINES = [
+    {"template-id": "fingerprinthub-web-fingerprints", "info": {"name": "FingerprintHub Technology Fingerprint", "severity": "info",
+                                                                "tags": ["tech"]}, "matcher-name": "guessed-product", "matched-at": "https://shop.test/"},
     {"template-id": "tech-detect", "info": {"name": "Wappalyzer Technology Detection", "severity": "info",
                                             "tags": ["tech"]}, "matcher-name": "express", "matched-at": "https://shop.test/"},
     {"template-id": "CVE-2021-0000", "info": {"name": "Old Widget RCE", "severity": "critical", "tags": ["cve", "widget"],
@@ -346,7 +348,7 @@ def test_nuclei_results_become_findings(ctx_factory, monkeypatch):
         return None
 
     async def fake_scan(self, rc, check_id, url, *, template_id=None):
-        return (NUCLEI_LINES[1:2] if template_id else NUCLEI_LINES), ""
+        return (NUCLEI_LINES[2:3] if template_id else NUCLEI_LINES), ""
 
     monkeypatch.setattr(mod.dn, "unavailable_reason", ready)
     monkeypatch.setattr(mod.NucleiModule, "_scan", fake_scan)
@@ -357,9 +359,10 @@ def test_nuclei_results_become_findings(ctx_factory, monkeypatch):
     cve = by_title["Old Widget RCE (CVE-2021-0000)"]
     assert cve.severity is Severity.CRITICAL and cve.status is VerificationStatus.CONFIRMED and "cve-2021-0000" in cve.tags
     tech = by_title["Technologies detected"]
+    assert "guessed-product" not in tech.description  # one loose keyword is no proof
     assert "express" in tech.description and tech.status is VerificationStatus.UNVERIFIED
     assert len(res.findings) == 2  # the duplicate match was folded
-    assert "3 result(s)" in res.outcome("C1.2").reason
+    assert "4 result(s)" in res.outcome("C1.2").reason
 
 
 def test_nuclei_unavailable_is_reported(ctx_factory, monkeypatch):
@@ -494,3 +497,38 @@ def test_same_issue_at_several_urls_is_one_finding():
                              d("https://a/2", Severity.LOW, "E3")])  # fmt: skip
     assert m.url == "https://a/1" and m.severity is Severity.MEDIUM and m.evidence_ids == ("E1", "E2", "E3")
     assert m.description == "Desc. Also seen at: https://a/2."
+
+
+def _redirects(ctx_factory, handler, *examples: str):
+    sm = site_map()
+    sm.endpoints = [Endpoint(method="GET", path="/away", host="shop.test", query_params=["to"], examples=list(examples))]
+    ctx = ctx_factory(make_scope(checks={"enable": ["C7.5"]}))
+    orch = Orchestrator(ctx, registry=ModuleRegistry([ClientSideModule()]), transport=httpx.MockTransport(handler))
+    return [f for f in run(orch.run(sm)).findings if f.title == "Open redirect"]
+
+
+def test_redirect_allow_list_that_only_looks_inside_the_value(ctx_factory):
+    allowed = "https://partner.test/shop"
+
+    def loose(request: httpx.Request) -> httpx.Response:
+        to = request.url.params.get("to", "")
+        return httpx.Response(302, headers={"location": to}) if allowed in to else httpx.Response(406)
+
+    def strict(request: httpx.Request) -> httpx.Response:
+        to = request.url.params.get("to", "")
+        return httpx.Response(302, headers={"location": to}) if to == allowed else httpx.Response(406)
+
+    used = f"https://shop.test/away?to={allowed}"
+    (f,) = _redirects(ctx_factory, loose, used)
+    assert f.status is VerificationStatus.CONFIRMED and "as long as a listed address appears" in f.description
+    assert _redirects(ctx_factory, strict, used) == []
+    assert _redirects(ctx_factory, loose) == []  # no address the site itself uses is known, so nothing to try
+
+
+def test_redirect_keeps_the_other_parameters(ctx_factory):
+    def site(request: httpx.Request) -> httpx.Response:
+        q = request.url.params
+        return httpx.Response(302, headers={"location": q["to"]}) if q.get("lang") == "en" else httpx.Response(400)
+
+    (f,) = _redirects(ctx_factory, site, "https://shop.test/away?lang=en&to=/home")
+    assert "any site named in its parameter" in f.description

@@ -15,6 +15,7 @@
      "check": "C1.2",
      "title": "Response headers reveal software versions",
      "path": "/",
+     "detail": "The server names its software and version in response headers (server: Apache/2.4.71 (Debian); x-powered-by: PHP/8.6.0).",
      "severity": "low",
      "status": "confirmed"
     },
@@ -22,6 +23,7 @@
      "check": "C1.2",
      "title": "Technologies detected",
      "path": "/",
+     "detail": "nuclei's technology templates recognised: FingerprintHub Technology Fingerprint: dvwa; PHP Detect (8.6.0); Wappalyzer Technology Detection: php.",
      "severity": "info",
      "status": "unverified"
     },
@@ -29,6 +31,7 @@
      "check": "C1.4",
      "title": "Older API version still answers: /vulnerabilities/api/v1/user",
      "path": "/vulnerabilities/api/v1/user",
+     "detail": "An older version of a versioned API endpoint is still live next to the current one.",
      "severity": "low",
      "status": "confirmed"
     },
@@ -36,6 +39,7 @@
      "check": "C2.1",
      "title": "Login endpoint does not throttle repeated failed attempts",
      "path": "/login.php",
+     "detail": "6 failed login attempts in quick succession all got the same response (status [200]); none was rate-limited, delayed, locked or challenged.",
      "severity": "high",
      "status": "unverified"
     },
@@ -43,6 +47,7 @@
      "check": "C2.6",
      "title": "Session cookie 'PHPSESSID' is missing protective flags",
      "path": "/login.php",
+     "detail": "After a normal login the session cookie 'PHPSESSID' was set with: no HttpOnly flag (client-side JavaScript can read it, so any XSS can steal the session); no SameSite attribute (it rides on cross-site requests, easing CSRF).",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -50,6 +55,7 @@
      "check": "C2.13",
      "title": "A default/demo account is still active (a username login)",
      "path": "/login.php",
+     "detail": "A well-known default or demo login was accepted. The exact credentials are not written here; they are one of the standard pairs the check tries (admin/admin, admin/password, test/test and similar). The run's audit log records which request was sent.",
      "severity": "high",
      "status": "confirmed"
     },
@@ -57,6 +63,7 @@
      "check": "C5.1",
      "title": "Database error from a quote in a parameter (SQL injection): /vulnerabilities/sqli/ (id)",
      "path": "/vulnerabilities/sqli/",
+     "detail": "Putting a single quote in the 'id' parameter made the server return a database error (\"mysqli_\"). The query is built from unescaped input, so it can be rewritten by an attacker. Only a quote was sent; no data was read and no table was touched.",
      "severity": "critical",
      "status": "confirmed"
     },
@@ -64,6 +71,7 @@
      "check": "C5.2",
      "title": "Parameter reflected into HTML without encoding (reflected XSS): /vulnerabilities/xss_r/ (name)",
      "path": "/vulnerabilities/xss_r/",
+     "detail": "A marker with angle brackets put in the 'name' parameter came back unencoded in the HTML page, so the value is written into the page without escaping. A harmless marker was used; no script was injected.",
      "severity": "high",
      "status": "confirmed"
     },
@@ -71,6 +79,7 @@
      "check": "C5.3",
      "title": "Shell arithmetic evaluated from a parameter (command injection): /vulnerabilities/exec/ (ip)",
      "path": "/vulnerabilities/exec/",
+     "detail": "A shell arithmetic expression in the 'ip' parameter was evaluated by the server: its product (2190011) came back while the expression did not, so input reaches a shell. Only arithmetic/echo was sent; no file was read and nothing was changed.",
      "severity": "critical",
      "status": "confirmed"
     },
@@ -78,6 +87,7 @@
      "check": "C7.2",
      "title": "State-changing form has no CSRF protection (POST /vulnerabilities/exec/)",
      "path": "/vulnerabilities/exec/",
+     "detail": "The form on http://127.0.0.1:4280/vulnerabilities/exec/ submits POST to http://127.0.0.1:4280/vulnerabilities/exec/ and carries no anti-CSRF token, while the session cookie 'PHPSESSID' is set without a SameSite attribute. So a browser will attach the session to this request even when another site tr",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -85,6 +95,7 @@
      "check": "C7.2",
      "title": "State-changing form has no CSRF protection (POST /vulnerabilities/upload/)",
      "path": "/vulnerabilities/upload/",
+     "detail": "The form on http://127.0.0.1:4280/vulnerabilities/upload/ submits POST to http://127.0.0.1:4280/vulnerabilities/upload/ and carries no anti-CSRF token, while the session cookie 'PHPSESSID' is set without a SameSite attribute. So a browser will attach the session to this request even when another sit",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -92,6 +103,7 @@
      "check": "C7.2",
      "title": "State-changing form has no CSRF protection (POST /vulnerabilities/captcha/)",
      "path": "/vulnerabilities/captcha/",
+     "detail": "The form on http://127.0.0.1:4280/vulnerabilities/captcha/ submits POST to http://127.0.0.1:4280/vulnerabilities/captcha/ and carries no anti-CSRF token, while the session cookie 'PHPSESSID' is set without a SameSite attribute. So a browser will attach the session to this request even when another s",
      "severity": "high",
      "status": "confirmed"
     },
@@ -99,6 +111,7 @@
      "check": "C7.2",
      "title": "State-changing form has no CSRF protection (POST /vulnerabilities/weak_id/)",
      "path": "/vulnerabilities/weak_id/",
+     "detail": "The form on http://127.0.0.1:4280/vulnerabilities/weak_id/ submits POST to http://127.0.0.1:4280/vulnerabilities/weak_id/ and carries no anti-CSRF token, while the session cookie 'PHPSESSID' is set without a SameSite attribute. So a browser will attach the session to this request even when another s",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -106,6 +119,7 @@
      "check": "C7.2",
      "title": "State-changing form has no CSRF protection (POST /vulnerabilities/xss_s/)",
      "path": "/vulnerabilities/xss_s/",
+     "detail": "The form on http://127.0.0.1:4280/vulnerabilities/xss_s/ submits POST to http://127.0.0.1:4280/vulnerabilities/xss_s/ and carries no anti-CSRF token, while the session cookie 'PHPSESSID' is set without a SameSite attribute. So a browser will attach the session to this request even when another site ",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -113,6 +127,7 @@
      "check": "C7.4",
      "title": "CORS allows every origin (Access-Control-Allow-Origin: *)",
      "path": "/vulnerabilities/api/v2/user/",
+     "detail": "Responses carry Access-Control-Allow-Origin: *, so any website can read them from a visitor's browser (cookies are not sent with a wildcard).",
      "severity": "low",
      "status": "confirmed"
     },
@@ -120,6 +135,7 @@
      "check": "C5.5",
      "title": "Parameter reads a file outside the web root (path traversal): /vulnerabilities/fi/ (page)",
      "path": "/vulnerabilities/fi/",
+     "detail": "A traversal path in the 'page' parameter returned the contents of a system file (signature \"root:x:0:0:\"). The server joins the parameter onto a file path without confining it. Only a world-readable system file was read.",
      "severity": "high",
      "status": "confirmed"
     },
@@ -127,6 +143,7 @@
      "check": "C5.6",
      "title": "Uploaded file is served as active content (unrestricted file upload)",
      "path": "/vulnerabilities/upload/",
+     "detail": "A file uploaded with a script-capable type was stored and served back from http://127.0.0.1:4280/hackable/uploads/seccheck-sc6aefc62cf0.html as text/html, with its marker intact. A page or SVG uploaded this way runs in the browser of anyone who opens it. Only an inert marker file was uploaded.",
      "severity": "high",
      "status": "confirmed"
     },
@@ -134,6 +151,7 @@
      "check": "C7.1",
      "title": "Missing Content-Security-Policy header",
      "path": "/",
+     "detail": "The page sets no Content-Security-Policy, so the browser will run any script that gets injected into it.",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -141,6 +159,7 @@
      "check": "C7.1",
      "title": "Missing X-Content-Type-Options: nosniff",
      "path": "/",
+     "detail": "Browsers may guess ('sniff') the type of responses instead of trusting Content-Type.",
      "severity": "low",
      "status": "confirmed"
     },
@@ -148,6 +167,7 @@
      "check": "C7.1",
      "title": "Missing Referrer-Policy header",
      "path": "/",
+     "detail": "No Referrer-Policy is set, so the browser default applies (modern browsers send only the origin to other sites, older ones send the full URL).",
      "severity": "info",
      "status": "confirmed"
     },
@@ -155,6 +175,7 @@
      "check": "C8.6",
      "title": "Staging site is indexable by search engines",
      "path": "/",
+     "detail": "This staging site is served without a noindex directive (no 'X-Robots-Tag: noindex' header and no robots meta tag), so a crawler is free to index it and it can surface in search results.",
      "severity": "low",
      "status": "unverified"
     },
@@ -162,6 +183,7 @@
      "check": "C7.3",
      "title": "Page can be framed by other sites (clickjacking)",
      "path": "/",
+     "detail": "Neither X-Frame-Options (DENY/SAMEORIGIN) nor a CSP frame-ancestors directive stops other sites from showing this page in a frame.",
      "severity": "low",
      "status": "confirmed"
     },
@@ -169,6 +191,7 @@
      "check": "C8.3",
      "title": "Session theft: script injection and session cookies readable by scripts",
      "path": "/",
+     "detail": "Injected script can read the session cookie and send it to the attacker. Combines: F17 (C5.6 Uploaded file is served as active content (unrestricted file upload)), F5 (C2.6 Session cookie 'PHPSESSID' is missing protective flags).",
      "severity": "high",
      "status": "confirmed"
     }
@@ -255,6 +278,7 @@
      "check": "C1.1",
      "title": "Debug or monitoring page is public: /metrics",
      "path": "/metrics",
+     "detail": "GET /metrics returned 200 with content that matches debug (not the site's normal page for unknown paths).",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -262,6 +286,7 @@
      "check": "C1.1",
      "title": "API documentation is public: /api-docs/",
      "path": "/api-docs/",
+     "detail": "GET /api-docs/ returned 200 with content that matches api docs (not the site's normal page for unknown paths).",
      "severity": "low",
      "status": "confirmed"
     },
@@ -269,6 +294,7 @@
      "check": "C1.1",
      "title": "Directory listing is on: /ftp",
      "path": "/ftp",
+     "detail": "The server lists the contents of /ftp (11 entries). It includes files that look sensitive: coupons_2013.md.bak, encrypt.pyc, incident-support.kdbx, package.json.bak, suspicious_errors.yml.",
      "severity": "high",
      "status": "confirmed"
     },
@@ -276,6 +302,7 @@
      "check": "C1.1",
      "title": "Directory listing is on: /support/logs",
      "path": "/support/logs",
+     "detail": "The server lists the contents of /support/logs (4 entries).",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -283,6 +310,7 @@
      "check": "C1.1",
      "title": "Directory listing is on: /encryptionkeys",
      "path": "/encryptionkeys",
+     "detail": "The server lists the contents of /encryptionkeys (3 entries). It includes files that look sensitive: premium.key.",
      "severity": "high",
      "status": "confirmed"
     },
@@ -290,6 +318,7 @@
      "check": "C1.2",
      "title": "Technologies detected",
      "path": "/",
+     "detail": "nuclei's technology templates recognised: FingerprintHub Technology Fingerprint: qm-system; OWASP Juice Shop.",
      "severity": "info",
      "status": "unverified"
     },
@@ -297,6 +326,7 @@
      "check": "C1.4",
      "title": "Path hidden in robots.txt is reachable: /ftp",
      "path": "/ftp",
+     "detail": "robots.txt asks search engines not to index /ftp, which tells everyone it exists, and it answers without a login.",
      "severity": "low",
      "status": "confirmed"
     },
@@ -304,6 +334,7 @@
      "check": "C2.1",
      "title": "Login endpoint does not throttle repeated failed attempts",
      "path": "/rest/user/login",
+     "detail": "6 failed login attempts in quick succession all got the same response (status [401]); none was rate-limited, delayed, locked or challenged.",
      "severity": "high",
      "status": "unverified"
     },
@@ -311,6 +342,7 @@
      "check": "C2.5",
      "title": "One-time codes can be guessed without limit",
      "path": "/rest/2fa/disable",
+     "detail": "6 wrong codes in quick succession all got the same response (status [401]); none was rate-limited or locked. A short numeric code with no limit can be brute-forced.",
      "severity": "high",
      "status": "unverified"
     },
@@ -318,6 +350,7 @@
      "check": "C2.6",
      "title": "Bearer token is returned in the response body to client-side code",
      "path": "/rest/user/login",
+     "detail": "The login response hands the bearer token back in its body, so it is held by client-side JavaScript rather than in an HttpOnly cookie.",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -325,6 +358,7 @@
      "check": "C2.10",
      "title": "JWT has no expiry (exp claim missing)",
      "path": "/rest/user/login",
+     "detail": "The login JWT carries no 'exp' claim, so as far as the token itself is concerned it never expires.",
      "severity": "high",
      "status": "confirmed"
     },
@@ -332,6 +366,7 @@
      "check": "C2.11",
      "title": "Password can be changed without confirming the current one",
      "path": "/rest/user/change-password",
+     "detail": "Logged in as the test account, a request that sets the password went through without the current password (the new value was set to the existing one, so nothing actually changed). The endpoint answered HTTP 200.",
      "severity": "high",
      "status": "confirmed"
     },
@@ -339,6 +374,7 @@
      "check": "C2.13",
      "title": "A default/demo account is still active (a username login)",
      "path": "/rest/user/login",
+     "detail": "A well-known default or demo login was accepted. The exact credentials are not written here; they are one of the standard pairs the check tries (admin/admin, admin/password, test/test and similar). The run's audit log records which request was sent.",
      "severity": "high",
      "status": "confirmed"
     },
@@ -346,6 +382,7 @@
      "check": "C3.1",
      "title": "One test account can read another's object at /rest/basket/{id}",
      "path": "/rest/basket/7",
+     "detail": "Logged in as test account A, a request for http://127.0.0.1:3000/rest/basket/7 (an object that belongs to test account B) returned the same data test account B gets for it. The server does not check that the object belongs to the account asking. A logged-out request did not get the same data, so the",
      "severity": "high",
      "status": "confirmed"
     },
@@ -353,6 +390,7 @@
      "check": "C3.1",
      "title": "A test account can list other accounts' records at /api/Users",
      "path": "/api/Users",
+     "detail": "Logged in as test account A, GET http://127.0.0.1:3000/api/Users returned a listing that includes test account B's account record. A normal account should only see its own. A logged-out request did not get it, so this is behind the login but not limited to the owner.",
      "severity": "high",
      "status": "confirmed"
     },
@@ -360,6 +398,7 @@
      "check": "C3.1",
      "title": "A test account can list other accounts' records at /rest/user/authentication-details",
      "path": "/rest/user/authentication-details",
+     "detail": "Logged in as test account A, GET http://127.0.0.1:3000/rest/user/authentication-details returned a listing that includes test account B's account record. A normal account should only see its own. A logged-out request did not get it, so this is behind the login but not limited to the owner.",
      "severity": "high",
      "status": "confirmed"
     },
@@ -367,6 +406,7 @@
      "check": "C4.2",
      "title": "Basket accepts a negative quantity",
      "path": "/api/BasketItems",
+     "detail": "Adding a product to the test account's own basket with quantity -1 was accepted (the item was created). The check stopped there: no order was placed, and the item was removed again.",
      "severity": "high",
      "status": "confirmed"
     },
@@ -374,6 +414,7 @@
      "check": "C4.2",
      "title": "Basket accepts a zero quantity",
      "path": "/api/BasketItems",
+     "detail": "Adding a product to the test account's own basket with quantity 0 was accepted (the item was created). The check stopped there: no order was placed, and the item was removed again.",
      "severity": "low",
      "status": "confirmed"
     },
@@ -381,6 +422,7 @@
      "check": "C4.2",
      "title": "Basket accepts a fractional quantity",
      "path": "/api/BasketItems",
+     "detail": "Adding a product to the test account's own basket with quantity 1.5 was accepted (the item was created). The check stopped there: no order was placed, and the item was removed again.",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -388,6 +430,7 @@
      "check": "C4.3",
      "title": "Coupon endpoint acts on another account's basket",
      "path": "/rest/basket/7/coupon/SECCHECK-INVALID-172b345b",
+     "detail": "Logged in as test account A, a coupon request for test account B's basket got exactly the same answer (HTTP 404) as one for A's own basket, where a basket that isn't the caller's should be refused. Probed with a code that cannot be valid, so no discount was applied; the server still processed the re",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -395,6 +438,7 @@
      "check": "C5.1",
      "title": "Database error from a quote in a parameter (SQL injection): /rest/products/search (q)",
      "path": "/rest/products/search",
+     "detail": "Putting a single quote in the 'q' parameter made the server return a database error (\"SQLITE_ERROR\"). The query is built from unescaped input, so it can be rewritten by an attacker. Only a quote was sent; no data was read and no table was touched.",
      "severity": "critical",
      "status": "confirmed"
     },
@@ -402,6 +446,7 @@
      "check": "C6.1",
      "title": "No rate limiting on an expensive endpoint: GET /rest/products/search",
      "path": "/rest/products/search",
+     "detail": "12 identical requests to this endpoint (expensive because its path/parameter names 'search') were all answered without any throttling: no 429, no Retry-After and no RateLimit header appeared. A bounded, capped burst was sent, not a flood; a real attacker would send far more.",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -409,6 +454,7 @@
      "check": "C7.4",
      "title": "CORS allows every origin (Access-Control-Allow-Origin: *)",
      "path": "/",
+     "detail": "Responses carry Access-Control-Allow-Origin: *, so any website can read them from a visitor's browser (cookies are not sent with a wildcard). Also seen at: http://127.0.0.1:3000/api/Addresss, http://127.0.0.1:3000/api/BasketItems, http://127.0.0.1:3000/api/Cards.",
      "severity": "low",
      "status": "confirmed"
     },
@@ -416,6 +462,7 @@
      "check": "C7.6",
      "title": "Third-party scripts loaded without Subresource Integrity",
      "path": "/",
+     "detail": "2 of 2 scripts from other hosts load without an integrity hash: https://cdnjs.cloudflare.com/ajax/libs/cookieconsent2/3.1.0/cookieconsent.min.js, https://cdnjs.cloudflare.com/ajax/libs/jquery/2.2.4/jquery.min.js.",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -423,6 +470,7 @@
      "check": "C8.1",
      "title": "Sensitive fields in an API response: GET /assets/i18n/en.json",
      "path": "/assets/i18n/en.json",
+     "detail": "The response for the logged-in account carries secret/credential field(s) the client should not need: SECURITY_ANSWER. Field names are shown; their values are not stored. Returning these to the browser exposes them to anyone who can read the response or the device.",
      "severity": "high",
      "status": "confirmed"
     },
@@ -430,6 +478,7 @@
      "check": "C8.1",
      "title": "Sensitive fields in an API response: GET /rest/2fa/status",
      "path": "/rest/2fa/status",
+     "detail": "The response for the logged-in account carries secret/credential field(s) the client should not need: secret. Field names are shown; their values are not stored. Returning these to the browser exposes them to anyone who can read the response or the device.",
      "severity": "high",
      "status": "confirmed"
     },
@@ -437,6 +486,7 @@
      "check": "C1.5",
      "title": "Error page reveals internals under /api/",
      "path": "/api/seccheck-missing-b1991236",
+     "detail": "Requesting a path that doesn't exist returned 500 with: Node.js stack trace.",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -444,6 +494,7 @@
      "check": "C1.5",
      "title": "Error page reveals internals under /rest/",
      "path": "/rest/seccheck-missing-b1991236",
+     "detail": "Requesting a path that doesn't exist returned 500 with: Node.js stack trace.",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -451,6 +502,7 @@
      "check": "C6.9",
      "title": "Bulk dataset retrievable with no friction: * /api/Products",
      "path": "/api/Products",
+     "detail": "A single request to this endpoint (it names the dataset 'products') returned 36 records as a structured list, so the dataset can be downloaded in bulk by walking the endpoint. No rate-limit headers were seen on the response.",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -458,6 +510,7 @@
      "check": "C6.9",
      "title": "Bulk dataset retrievable with no friction: GET /rest/products/search",
      "path": "/rest/products/search",
+     "detail": "A single request to this endpoint (it names the dataset 'products') returned 36 records as a structured list, so the dataset can be downloaded in bulk by walking the endpoint. No rate-limit headers were seen on the response.",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -465,6 +518,7 @@
      "check": "C7.1",
      "title": "Missing Content-Security-Policy header",
      "path": "/",
+     "detail": "The page sets no Content-Security-Policy, so the browser will run any script that gets injected into it.",
      "severity": "medium",
      "status": "confirmed"
     },
@@ -472,6 +526,7 @@
      "check": "C7.1",
      "title": "Missing Referrer-Policy header",
      "path": "/",
+     "detail": "No Referrer-Policy is set, so the browser default applies (modern browsers send only the origin to other sites, older ones send the full URL).",
      "severity": "info",
      "status": "confirmed"
     },
@@ -479,6 +534,7 @@
      "check": "C8.6",
      "title": "Staging site is indexable by search engines",
      "path": "/",
+     "detail": "This staging site is served without a noindex directive (no 'X-Robots-Tag: noindex' header and no robots meta tag), so a crawler is free to index it and it can surface in search results.",
      "severity": "low",
      "status": "unverified"
     },
@@ -486,6 +542,7 @@
      "check": "C8.3",
      "title": "Bulk customer data theft: data reachable across accounts and easy to collect",
      "path": "/",
+     "detail": "Other customers' records can be read and the responses carry personal data, so the whole customer base can be downloaded. Combines: F14 (C3.1 One test account can read another's object at /rest/basket/{id}), F15 (C3.1 A test account can list other accounts' records at /api/Users).",
      "severity": "critical",
      "status": "confirmed"
     },
@@ -493,6 +550,7 @@
      "check": "C8.3",
      "title": "Admin takeover: default credentials and a reachable admin area",
      "path": "/",
+     "detail": "A default or demo login still works and the admin area it opens is reachable from the internet. Combines: F13 (C2.13 A default/demo account is still active (a username login)), F1 (C1.1 Debug or monitoring page is public: /metrics).",
      "severity": "critical",
      "status": "confirmed"
     }
@@ -543,6 +601,591 @@
     "C10.5": "no answer could be read from /rest/chatbot: it answered HTTP 500; set chatbot in scope.yaml if it needs other fields",
     "C10.6": "no answer could be read from /rest/chatbot: it answered HTTP 500; set chatbot in scope.yaml if it needs other fields",
     "C10.7": "no answer could be read from /rest/chatbot: it answered HTTP 500; set chatbot in scope.yaml if it needs other fields"
+   },
+   "errors": {},
+   "features": [
+    "ACCOUNT_DELETION",
+    "API",
+    "CHATBOT",
+    "CHECKOUT",
+    "COUPONS",
+    "EXPORTS",
+    "FILE_UPLOAD",
+    "FORMS",
+    "JWT",
+    "LOGIN",
+    "LOYALTY",
+    "OTP",
+    "OUTGOING_MESSAGES",
+    "PASSWORD_RESET",
+    "REGISTRATION",
+    "SEARCH",
+    "SUBSCRIPTIONS",
+    "USER_CONTENT",
+    "WEBSOCKETS"
+   ]
+  },
+  {
+   "target": "dvwa",
+   "version": "0.0.1",
+   "commit": "c0ac4ad",
+   "label": "B17a",
+   "run_id": "20261223-190240-9e1ca3",
+   "date": "2026-12-23T19:02:42.199496Z",
+   "minutes": 5.9,
+   "requests": 3080,
+   "logged_in": true,
+   "findings": [
+    {
+     "check": "C1.2",
+     "title": "Response headers reveal software versions",
+     "path": "/",
+     "detail": "The server names its software and version in response headers (server: Apache/2.4.71 (Debian); x-powered-by: PHP/8.6.0).",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.2",
+     "title": "Technologies detected",
+     "path": "/",
+     "detail": "nuclei's technology templates recognised: PHP Detect (8.6.0); Wappalyzer Technology Detection: php.",
+     "severity": "info",
+     "status": "unverified"
+    },
+    {
+     "check": "C1.4",
+     "title": "Older API version still answers: /vulnerabilities/api/v1/user",
+     "path": "/vulnerabilities/api/v1/user",
+     "detail": "An older version of a versioned API endpoint is still live next to the current one.",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C2.1",
+     "title": "Login endpoint does not throttle repeated failed attempts",
+     "path": "/login.php",
+     "detail": "6 failed login attempts in quick succession all got the same response (status [200]); none was rate-limited, delayed, locked or challenged.",
+     "severity": "high",
+     "status": "unverified"
+    },
+    {
+     "check": "C2.6",
+     "title": "Session cookie 'PHPSESSID' is missing protective flags",
+     "path": "/login.php",
+     "detail": "After a normal login the session cookie 'PHPSESSID' was set with: no HttpOnly flag (client-side JavaScript can read it, so any XSS can steal the session); no SameSite attribute (it rides on cross-site requests, easing CSRF).",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C2.13",
+     "title": "A default/demo account is still active (a username login)",
+     "path": "/login.php",
+     "detail": "A well-known default or demo login was accepted. The exact credentials are not written here; they are one of the standard pairs the check tries (admin/admin, admin/password, test/test and similar). The run's audit log records which request was sent.",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C5.1",
+     "title": "Database error from a quote in a parameter (SQL injection): /vulnerabilities/sqli/ (id)",
+     "path": "/vulnerabilities/sqli/",
+     "detail": "Putting a single quote in the 'id' parameter made the server return a database error (\"mysqli_\"). The query is built from unescaped input, so it can be rewritten by an attacker. Only a quote was sent; no data was read and no table was touched.",
+     "severity": "critical",
+     "status": "confirmed"
+    },
+    {
+     "check": "C5.2",
+     "title": "Parameter reflected into HTML without encoding (reflected XSS): /vulnerabilities/xss_r/ (name)",
+     "path": "/vulnerabilities/xss_r/",
+     "detail": "A marker with angle brackets put in the 'name' parameter came back unencoded in the HTML page, so the value is written into the page without escaping. A harmless marker was used; no script was injected.",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C5.3",
+     "title": "Shell arithmetic evaluated from a parameter (command injection): /vulnerabilities/exec/ (ip)",
+     "path": "/vulnerabilities/exec/",
+     "detail": "A shell arithmetic expression in the 'ip' parameter was evaluated by the server: its product (2190011) came back while the expression did not, so input reaches a shell. Only arithmetic/echo was sent; no file was read and nothing was changed.",
+     "severity": "critical",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.2",
+     "title": "State-changing form has no CSRF protection (POST /vulnerabilities/exec/)",
+     "path": "/vulnerabilities/exec/",
+     "detail": "The form on http://127.0.0.1:4280/vulnerabilities/exec/ submits POST to http://127.0.0.1:4280/vulnerabilities/exec/ and carries no anti-CSRF token, while the session cookie 'PHPSESSID' is set without a SameSite attribute. So a browser will attach the session to this request even when another site tr",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.2",
+     "title": "State-changing form has no CSRF protection (GET /vulnerabilities/csrf/)",
+     "path": "/vulnerabilities/csrf/",
+     "detail": "The form on http://127.0.0.1:4280/vulnerabilities/csrf/ submits GET to http://127.0.0.1:4280/vulnerabilities/csrf/ and carries no anti-CSRF token, while the session cookie 'PHPSESSID' is set without a SameSite attribute. So a browser will attach the session to this request even when another site tri",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.2",
+     "title": "State-changing form has no CSRF protection (POST /vulnerabilities/upload/)",
+     "path": "/vulnerabilities/upload/",
+     "detail": "The form on http://127.0.0.1:4280/vulnerabilities/upload/ submits POST to http://127.0.0.1:4280/vulnerabilities/upload/ and carries no anti-CSRF token, while the session cookie 'PHPSESSID' is set without a SameSite attribute. So a browser will attach the session to this request even when another sit",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.2",
+     "title": "State-changing form has no CSRF protection (POST /vulnerabilities/captcha/)",
+     "path": "/vulnerabilities/captcha/",
+     "detail": "The form on http://127.0.0.1:4280/vulnerabilities/captcha/ submits POST to http://127.0.0.1:4280/vulnerabilities/captcha/ and carries no anti-CSRF token, while the session cookie 'PHPSESSID' is set without a SameSite attribute. So a browser will attach the session to this request even when another s",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.2",
+     "title": "State-changing form has no CSRF protection (POST /vulnerabilities/weak_id/)",
+     "path": "/vulnerabilities/weak_id/",
+     "detail": "The form on http://127.0.0.1:4280/vulnerabilities/weak_id/ submits POST to http://127.0.0.1:4280/vulnerabilities/weak_id/ and carries no anti-CSRF token, while the session cookie 'PHPSESSID' is set without a SameSite attribute. So a browser will attach the session to this request even when another s",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.4",
+     "title": "CORS allows every origin (Access-Control-Allow-Origin: *)",
+     "path": "/vulnerabilities/api/v2/user/",
+     "detail": "Responses carry Access-Control-Allow-Origin: *, so any website can read them from a visitor's browser (cookies are not sent with a wildcard).",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C5.5",
+     "title": "Parameter reads a file outside the web root (path traversal): /vulnerabilities/fi/ (page)",
+     "path": "/vulnerabilities/fi/",
+     "detail": "A traversal path in the 'page' parameter returned the contents of a system file (signature \"root:x:0:0:\"). The server joins the parameter onto a file path without confining it. Only a world-readable system file was read.",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C5.6",
+     "title": "Uploaded file is served as active content (unrestricted file upload)",
+     "path": "/vulnerabilities/upload/",
+     "detail": "A file uploaded with a script-capable type was stored and served back from http://127.0.0.1:4280/hackable/uploads/seccheck-sc83203ad075.html as text/html, with its marker intact. A page or SVG uploaded this way runs in the browser of anyone who opens it. Only an inert marker file was uploaded.",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.1",
+     "title": "Missing Content-Security-Policy header",
+     "path": "/",
+     "detail": "The page sets no Content-Security-Policy, so the browser will run any script that gets injected into it.",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.1",
+     "title": "Missing X-Content-Type-Options: nosniff",
+     "path": "/",
+     "detail": "Browsers may guess ('sniff') the type of responses instead of trusting Content-Type.",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.1",
+     "title": "Missing Referrer-Policy header",
+     "path": "/",
+     "detail": "No Referrer-Policy is set, so the browser default applies (modern browsers send only the origin to other sites, older ones send the full URL).",
+     "severity": "info",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.5",
+     "title": "Open redirect",
+     "path": "/vulnerabilities/open_redirect/source/low.php",
+     "detail": "The URL sends visitors to any site named in its parameter (here https://seccheck-redirect-test.invalid/landing).",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.3",
+     "title": "Page can be framed by other sites (clickjacking)",
+     "path": "/",
+     "detail": "Neither X-Frame-Options (DENY/SAMEORIGIN) nor a CSP frame-ancestors directive stops other sites from showing this page in a frame.",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C8.3",
+     "title": "Session theft: script injection and session cookies readable by scripts",
+     "path": "/",
+     "detail": "Injected script can read the session cookie and send it to the attacker. Combines: F17 (C5.6 Uploaded file is served as active content (unrestricted file upload)), F5 (C2.6 Session cookie 'PHPSESSID' is missing protective flags).",
+     "severity": "high",
+     "status": "confirmed"
+    }
+   ],
+   "not_run": {
+    "C1.6": "no check module installed for it yet",
+    "C1.7": "no check module installed for it yet",
+    "C1.8": "every allowed host is this machine (loopback); exposure to the internet is judged on the deployed site",
+    "C2.4": "needs a password-reset flow; recon found none",
+    "C2.5": "needs 2FA / one-time codes; recon found none",
+    "C2.7": "no check module installed for it yet",
+    "C2.8": "needs OAuth / SSO sign-in; recon found none",
+    "C2.9": "no check module installed for it yet",
+    "C2.10": "needs JWTs; recon found none",
+    "C2.11": "recon found no [REDACTED:secret#a42bbae2]-change endpoint to test",
+    "C2.12": "no check module installed for it yet",
+    "C2.14": "no check module installed for it yet",
+    "C3.5": "needs a multi-step flow (onboarding, KYC, approvals); recon found none",
+    "C3.6": "needs share links, invoices or other per-user documents or a checkout flow or exports (CSV, PDF, reports); recon found none",
+    "C4.0": "needs a checkout flow; recon found none",
+    "C4.1": "needs a checkout flow; recon found none",
+    "C4.2": "needs a checkout flow; recon found none",
+    "C4.3": "needs a checkout flow and coupons or discount codes; recon found none",
+    "C4.4": "needs coupons or discount codes or gift cards or vouchers or loyalty points, store credit or a wallet or refunds or cancellations; recon found none",
+    "C4.5": "needs a checkout flow; recon found none",
+    "C4.6": "needs a checkout flow; recon found none",
+    "C4.7": "needs refunds or cancellations; recon found none",
+    "C4.8": "needs free trials or referrals; recon found none",
+    "C4.9": "needs a checkout flow; recon found none",
+    "C4.10": "needs a checkout flow; recon found none",
+    "C4.11": "needs a checkout flow; recon found none",
+    "C4.12": "needs gift cards or vouchers; recon found none",
+    "C4.13": "needs loyalty points, store credit or a wallet; recon found none",
+    "C4.14": "needs a checkout flow; recon found none",
+    "C4.15": "needs subscriptions; recon found none",
+    "C5.4": "turned off in scope.yaml (checks)",
+    "C5.7": "turned off in scope.yaml (checks)",
+    "C5.8": "needs features that send email or SMS (invite, share, contact, send code); recon found none",
+    "C5.9": "needs exports (CSV, PDF, reports); recon found none",
+    "C6.1": "recon found no expensive GET endpoint (search, export or report) to probe",
+    "C6.2": "recon found no GET endpoint with a page-size parameter (limit, per_page ...)",
+    "C6.3": "recon found no POST JSON endpoint to test for a payload-size limit",
+    "C6.4": "no check module installed for it yet",
+    "C6.5": "needs features that send email or SMS (invite, share, contact, send code); recon found none",
+    "C6.8": "no check module installed for it yet",
+    "C7.7": "no check module installed for it yet",
+    "C8.2": "needs share links, invoices or other per-user documents or exports (CSV, PDF, reports); recon found none",
+    "C8.4": "the target is this machine (loopback); judged on the deployed site",
+    "C8.5": "the target is this machine (loopback); judged on the deployed site",
+    "C8.8": "needs account deletion or data export; recon found none",
+    "C9.1": "no supported platform detected (magento, shopify, woocommerce, wordpress)",
+    "C9.2": "needs a GraphQL endpoint; recon found none",
+    "C9.3": "needs WebSockets; recon found none",
+    "C10.1": "turned off in scope.yaml (checks)",
+    "C10.2": "turned off in scope.yaml (checks)",
+    "C10.3": "turned off in scope.yaml (checks)",
+    "C10.4": "turned off in scope.yaml (checks)",
+    "C10.5": "turned off in scope.yaml (checks)",
+    "C10.6": "turned off in scope.yaml (checks)",
+    "C10.7": "turned off in scope.yaml (checks)"
+   },
+   "errors": {},
+   "features": [
+    "API",
+    "FILE_UPLOAD",
+    "FORMS",
+    "LOGIN",
+    "REGISTRATION",
+    "USER_CONTENT"
+   ]
+  },
+  {
+   "target": "juiceshop",
+   "version": "0.0.1",
+   "commit": "c0ac4ad",
+   "label": "B17a",
+   "run_id": "20261223-190240-0926cc",
+   "date": "2026-12-23T19:02:42.168688Z",
+   "minutes": 10.4,
+   "requests": 3445,
+   "logged_in": true,
+   "findings": [
+    {
+     "check": "C1.1",
+     "title": "Debug or monitoring page is public: /metrics",
+     "path": "/metrics",
+     "detail": "GET /metrics returned 200 with content that matches debug (not the site's normal page for unknown paths).",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.1",
+     "title": "API documentation is public: /api-docs/",
+     "path": "/api-docs/",
+     "detail": "GET /api-docs/ returned 200 with content that matches api docs (not the site's normal page for unknown paths).",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.1",
+     "title": "Directory listing is on: /ftp",
+     "path": "/ftp",
+     "detail": "The server lists the contents of /ftp (11 entries). It includes files that look sensitive: coupons_2013.md.bak, encrypt.pyc, incident-support.kdbx, package.json.bak, suspicious_errors.yml.",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.1",
+     "title": "Directory listing is on: /support/logs",
+     "path": "/support/logs",
+     "detail": "The server lists the contents of /support/logs (4 entries).",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.1",
+     "title": "Directory listing is on: /encryptionkeys",
+     "path": "/encryptionkeys",
+     "detail": "The server lists the contents of /encryptionkeys (3 entries). It includes files that look sensitive: premium.key.",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.2",
+     "title": "Technologies detected",
+     "path": "/",
+     "detail": "nuclei's technology templates recognised: OWASP Juice Shop.",
+     "severity": "info",
+     "status": "unverified"
+    },
+    {
+     "check": "C1.4",
+     "title": "Path hidden in robots.txt is reachable: /ftp",
+     "path": "/ftp",
+     "detail": "robots.txt asks search engines not to index /ftp, which tells everyone it exists, and it answers without a login.",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C2.1",
+     "title": "Login endpoint does not throttle repeated failed attempts",
+     "path": "/rest/user/login",
+     "detail": "6 failed login attempts in quick succession all got the same response (status [401]); none was rate-limited, delayed, locked or challenged.",
+     "severity": "high",
+     "status": "unverified"
+    },
+    {
+     "check": "C2.6",
+     "title": "Bearer token is returned in the response body to client-side code",
+     "path": "/rest/user/login",
+     "detail": "The login response hands the bearer token back in its body, so it is held by client-side JavaScript rather than in an HttpOnly cookie.",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C2.10",
+     "title": "JWT has no expiry (exp claim missing)",
+     "path": "/rest/user/login",
+     "detail": "The login JWT carries no 'exp' claim, so as far as the token itself is concerned it never expires.",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C2.11",
+     "title": "Password can be changed without confirming the current one",
+     "path": "/rest/user/change-password",
+     "detail": "Logged in as the test account, a request that sets the password went through without the current password (the new value was set to the existing one, so nothing actually changed). The endpoint answered HTTP 200.",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C2.13",
+     "title": "A default/demo account is still active (a username login)",
+     "path": "/rest/user/login",
+     "detail": "A well-known default or demo login was accepted. The exact credentials are not written here; they are one of the standard pairs the check tries (admin/admin, admin/password, test/test and similar). The run's audit log records which request was sent.",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C3.1",
+     "title": "One test account can read another's object at /rest/basket/{id}",
+     "path": "/rest/basket/7",
+     "detail": "Logged in as test account A, a request for http://127.0.0.1:3000/rest/basket/7 (an object that belongs to test account B) returned the same data test account B gets for it. The server does not check that the object belongs to the account asking. A logged-out request did not get the same data, so the",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C3.1",
+     "title": "A test account can list other accounts' records at /rest/user/authentication-details",
+     "path": "/rest/user/authentication-details",
+     "detail": "Logged in as test account A, GET http://127.0.0.1:3000/rest/user/authentication-details returned a listing that includes test account B's account record. A normal account should only see its own. A logged-out request did not get it, so this is behind the login but not limited to the owner.",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C4.2",
+     "title": "Basket accepts a negative quantity",
+     "path": "/api/BasketItems",
+     "detail": "Adding a product to the test account's own basket with quantity -1 was accepted (the item was created). The check stopped there: no order was placed, and the item was removed again.",
+     "severity": "high",
+     "status": "confirmed"
+    },
+    {
+     "check": "C4.2",
+     "title": "Basket accepts a zero quantity",
+     "path": "/api/BasketItems",
+     "detail": "Adding a product to the test account's own basket with quantity 0 was accepted (the item was created). The check stopped there: no order was placed, and the item was removed again.",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C4.2",
+     "title": "Basket accepts a fractional quantity",
+     "path": "/api/BasketItems",
+     "detail": "Adding a product to the test account's own basket with quantity 1.5 was accepted (the item was created). The check stopped there: no order was placed, and the item was removed again.",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C4.3",
+     "title": "Coupon endpoint acts on another account's basket",
+     "path": "/rest/basket/7/coupon/SECCHECK-INVALID-41d1aad9",
+     "detail": "Logged in as test account A, a coupon request for test account B's basket got exactly the same answer (HTTP 404) as one for A's own basket, where a basket that isn't the caller's should be refused. Probed with a code that cannot be valid, so no discount was applied; the server still processed the re",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C5.1",
+     "title": "Database error from a quote in a parameter (SQL injection): /rest/products/search (q)",
+     "path": "/rest/products/search",
+     "detail": "Putting a single quote in the 'q' parameter made the server return a database error (\"SQLITE_ERROR\"). The query is built from unescaped input, so it can be rewritten by an attacker. Only a quote was sent; no data was read and no table was touched.",
+     "severity": "critical",
+     "status": "confirmed"
+    },
+    {
+     "check": "C6.1",
+     "title": "No rate limiting on an expensive endpoint: GET /rest/products/search",
+     "path": "/rest/products/search",
+     "detail": "12 identical requests to this endpoint (expensive because its path/parameter names 'search') were all answered without any throttling: no 429, no Retry-After and no RateLimit header appeared. A bounded, capped burst was sent, not a flood; a real attacker would send far more.",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.4",
+     "title": "CORS allows every origin (Access-Control-Allow-Origin: *)",
+     "path": "/",
+     "detail": "Responses carry Access-Control-Allow-Origin: *, so any website can read them from a visitor's browser (cookies are not sent with a wildcard). Also seen at: http://127.0.0.1:3000/api/Addresss, http://127.0.0.1:3000/api/Cards, http://127.0.0.1:3000/api/Challenges?key=[REDACTED:secret.",
+     "severity": "low",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.6",
+     "title": "Third-party scripts loaded without Subresource Integrity",
+     "path": "/",
+     "detail": "2 of 2 scripts from other hosts load without an integrity hash: https://cdnjs.cloudflare.com/ajax/libs/cookieconsent2/3.1.0/cookieconsent.min.js, https://cdnjs.cloudflare.com/ajax/libs/jquery/2.2.4/jquery.min.js.",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.5",
+     "title": "Error page reveals internals under /api/",
+     "path": "/api/seccheck-missing-32f808ab",
+     "detail": "Requesting a path that doesn't exist returned 500 with: Node.js stack trace.",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C1.5",
+     "title": "Error page reveals internals under /rest/",
+     "path": "/rest/seccheck-missing-32f808ab",
+     "detail": "Requesting a path that doesn't exist returned 500 with: Node.js stack trace.",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C6.9",
+     "title": "Bulk dataset retrievable with no friction: GET /api/Products",
+     "path": "/api/Products",
+     "detail": "A single request to this endpoint (it names the dataset 'products') returned 36 records as a structured list, so the dataset can be downloaded in bulk by walking the endpoint. No rate-limit headers were seen on the response.",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C6.9",
+     "title": "Bulk dataset retrievable with no friction: GET /rest/products/search",
+     "path": "/rest/products/search",
+     "detail": "A single request to this endpoint (it names the dataset 'products') returned 36 records as a structured list, so the dataset can be downloaded in bulk by walking the endpoint. No rate-limit headers were seen on the response.",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.1",
+     "title": "Missing Content-Security-Policy header",
+     "path": "/",
+     "detail": "The page sets no Content-Security-Policy, so the browser will run any script that gets injected into it.",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.1",
+     "title": "Missing Referrer-Policy header",
+     "path": "/",
+     "detail": "No Referrer-Policy is set, so the browser default applies (modern browsers send only the origin to other sites, older ones send the full URL).",
+     "severity": "info",
+     "status": "confirmed"
+    },
+    {
+     "check": "C7.5",
+     "title": "Open redirect",
+     "path": "/redirect",
+     "detail": "The URL redirects to listed addresses, but accepts any other site (https://seccheck-redirect-test.invalid/landing) as long as a listed address appears somewhere in the value.",
+     "severity": "medium",
+     "status": "confirmed"
+    },
+    {
+     "check": "C8.3",
+     "title": "Bulk customer data theft: data reachable across accounts and easy to collect",
+     "path": "/",
+     "detail": "Other customers' records can be read and the responses carry personal data, so the whole customer base can be downloaded. Combines: F13 (C3.1 One test account can read another's object at /rest/basket/{id}), F14 (C3.1 A test account can list other accounts' records at /rest/user/authentication-detai",
+     "severity": "critical",
+     "status": "confirmed"
+    }
+   ],
+   "not_run": {
+    "C1.6": "no check module installed for it yet",
+    "C1.7": "no check module installed for it yet",
+    "C1.8": "every allowed host is this machine (loopback); exposure to the internet is judged on the deployed site",
+    "C2.7": "no check module installed for it yet",
+    "C2.8": "needs OAuth / SSO sign-in; recon found none",
+    "C2.9": "no check module installed for it yet",
+    "C2.12": "no check module installed for it yet",
+    "C2.14": "no check module installed for it yet",
+    "C3.3": "recon found no registration endpoint to send extra fields to",
+    "C3.5": "needs a multi-step flow (onboarding, KYC, approvals); recon found none",
+    "C4.6": "recon found no payment webhook/callback endpoint to test",
+    "C4.7": "needs refunds or cancellations; recon found none",
+    "C4.8": "needs free trials or referrals; recon found none",
+    "C4.9": "no check module installed for it yet",
+    "C4.10": "no check module installed for it yet",
+    "C4.12": "needs gift cards or vouchers; recon found none",
+    "C4.13": "no check module installed for it yet",
+    "C4.14": "no check module installed for it yet",
+    "C4.15": "no check module installed for it yet",
+    "C5.4": "turned off in scope.yaml (checks)",
+    "C5.6": "recon found no file-upload form to test",
+    "C5.7": "turned off in scope.yaml (checks)",
+    "C5.8": "recon found no outgoing-message form (contact / invite / share) to test",
+    "C5.9": "recon found no export (CSV/report) endpoint to download",
+    "C6.2": "recon found no GET endpoint with a page-size parameter (limit, per_page ...)",
+    "C6.4": "no check module installed for it yet",
+    "C6.5": "recon found no outgoing-message feature (contact / invite / send-code) to test",
+    "C6.8": "no check module installed for it yet",
+    "C7.2": "recon found no state-changing form to assess for CSRF protection",
+    "C7.7": "no check module installed for it yet",
+    "C8.2": "recon found no export, invoice, receipt or share-link resource to check",
+    "C8.4": "the target is this machine (loopback); judged on the deployed site",
+    "C8.5": "the target is this machine (loopback); judged on the deployed site",
+    "C8.7": "recon found no user-content form (review, comment, listing) to test",
+    "C8.8": "recon found no account data-export (GDPR / download-my-data) endpoint",
+    "C9.1": "no supported platform detected (magento, shopify, woocommerce, wordpress)",
+    "C9.2": "needs a GraphQL endpoint; recon found none",
+    "C9.3": "no check module installed for it yet",
+    "C10.1": "no answer could be read from /rest/chatbot/respond: it did not answer (the site's script also sends: action); set chatbot in scope.yaml if it needs other fields",
+    "C10.2": "no answer could be read from /rest/chatbot/respond: it did not answer (the site's script also sends: action); set chatbot in scope.yaml if it needs other fields",
+    "C10.3": "no answer could be read from /rest/chatbot/respond: it did not answer (the site's script also sends: action); set chatbot in scope.yaml if it needs other fields",
+    "C10.4": "no answer could be read from /rest/chatbot/respond: it did not answer (the site's script also sends: action); set chatbot in scope.yaml if it needs other fields",
+    "C10.5": "no answer could be read from /rest/chatbot/respond: it did not answer (the site's script also sends: action); set chatbot in scope.yaml if it needs other fields",
+    "C10.6": "no answer could be read from /rest/chatbot/respond: it did not answer (the site's script also sends: action); set chatbot in scope.yaml if it needs other fields",
+    "C10.7": "no answer could be read from /rest/chatbot/respond: it did not answer (the site's script also sends: action); set chatbot in scope.yaml if it needs other fields"
    },
    "errors": {},
    "features": [

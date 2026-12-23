@@ -33,7 +33,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from seccheck.checks._common import origin
+from seccheck.checks._common import announced_limit, origin
 from seccheck.checks.auth_session import (
     Credential,
     LoginUnavailableError,
@@ -48,6 +48,7 @@ from seccheck.checks.auth_session import (
 )
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.models.findings import Finding, Severity
+from seccheck.recon.features import words
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
 from seccheck.safety.harm import looks_destructive
 
@@ -70,6 +71,14 @@ _TOKENISH_PATH = re.compile(r"/([A-Za-z0-9._\-]{6,})/?$")
 _OTP_IN_TEXT = re.compile(r"\b(\d{4,8})\b")
 
 ATTACKER_HOST = "attacker.seccheck-test.invalid"  # a forged Host; .invalid can't resolve, so a real fetch is impossible
+OTP_LIMIT_OK = 1000  # an announced limit up to this many tries per window keeps a 6-digit code from being guessed
+# Endpoints that manage the second factor; they don't check a login code.
+_OTP_MANAGE = re.compile(r" (?:disable|enable|setup|set up|enroll|enrol|register|remove|reset|status|regenerate) ")
+_OTP_VERIFY = re.compile(r" (?:verify|validate|check|confirm|login) ")
+# The answer says the *code* was wrong, not that the request wasn't logged in.
+_CODE_NOUN = r"(?:code|otp|totp|pin|passcode|one[- ]time password)"
+_CODE_BAD = r"(?:invalid|wrong|incorrect|expired|not valid|does ?n[o']t match|mismatch)"
+_CODE_REJECTED = re.compile(rf"\b{_CODE_BAD}\b.{{0,30}}\b{_CODE_NOUN}\b|\b{_CODE_NOUN}\b.{{0,30}}\b{_CODE_BAD}", re.I)
 OTP_ATTEMPTS = 6  # wrong one-time codes C2.5 sends before concluding the verify step doesn't throttle
 
 
@@ -411,11 +420,14 @@ class AccountModule(CheckModule):
     def _otp_endpoint(self, rc: RunContext) -> str | None:
         base = origin(rc.scope.target)
         flow = rc.sitemap.flow("otp")
+        found = []
         for ep in flow.endpoints if flow else []:
             method, _, path = ep.partition(" ")
-            if method.upper() == "POST" and any(w in path.lower() for w in ("otp", "2fa", "totp", "verify", "mfa")):
-                return base + path
-        return None
+            if method.upper() == "POST" and any(w in path.lower() for w in ("otp", "2fa", "totp", "verify", "mfa")) \
+                    and not _OTP_MANAGE.search(words(path)):  # fmt: skip
+                found.append(path)
+        found.sort(key=lambda p: not _OTP_VERIFY.search(words(p)))  # stable: the one that checks a code comes first
+        return base + found[0] if found else None
 
     async def _otp(self, rc: RunContext) -> list[FindingDraft]:
         url = self._otp_endpoint(rc)
@@ -434,7 +446,8 @@ class AccountModule(CheckModule):
             return []
         statuses: list[int] = []
         first_ev = last_ev = None
-        leaked = False
+        leaked = judged = False
+        limit: int | None = None
         for i in range(OTP_ATTEMPTS):
             code = f"{secrets.randbelow(900000) + 100000}"  # a random 6-digit guess
             try:
@@ -444,6 +457,9 @@ class AccountModule(CheckModule):
             except (OutOfScopeError, httpx.HTTPError):
                 break
             statuses.append(resp.status_code)
+            limit = limit or announced_limit(resp)
+            # A refusal that never mentions the code may be about our made-up login ticket instead.
+            judged = judged or resp.status_code < 400 or self._code_rejected(resp)
             if i == 0:
                 first_ev = rc.evidence.record_http(resp, check_id="C2.5", label="OTP: first wrong code")
                 leaked = self._otp_in_body(resp)
@@ -463,7 +479,8 @@ class AccountModule(CheckModule):
                 evidence_ids=(first_ev,) if first_ev else (), tags=("otp_bypass", "otp_in_response"),
             ))  # fmt: skip
         throttled = any(s in (429, 423) for s in statuses)
-        if not throttled and len(statuses) >= OTP_ATTEMPTS:
+        limited = limit is not None and limit <= OTP_LIMIT_OK
+        if not throttled and not limited and judged and len(statuses) >= OTP_ATTEMPTS:
             out.append(FindingDraft(
                 title="One-time codes can be guessed without limit", severity=Severity.HIGH, url=url,
                 description=f"{len(statuses)} wrong codes in quick succession all got the same response "
@@ -478,9 +495,22 @@ class AccountModule(CheckModule):
         elif throttled:
             rc.note("C2.5", f"the OTP verify step began refusing attempts (status {sorted(set(statuses))}) within "
                             f"{len(statuses)} tries")  # fmt: skip
+        elif limited:
+            rc.note("C2.5", f"the OTP verify step announces a limit of {limit} requests per window in its rate-limit headers; "
+                            "the limit itself was not reached")  # fmt: skip
+        elif statuses and not judged:
+            rc.partial("C2.5", f"the OTP verify step refused every request (status {sorted(set(statuses))}) without saying the "
+                               "code was wrong, probably because the test uses a made-up login ticket; whether codes can be "
+                               "guessed was not assessed")  # fmt: skip
         elif not statuses:
             rc.partial("C2.5", "no OTP attempt completed; the second factor was not assessed")
         return out
+
+    @staticmethod
+    def _code_rejected(resp: httpx.Response) -> bool:
+        if "html" in resp.headers.get("content-type", "").lower():
+            return False  # an error page; its scripts and styles say "code" for other reasons
+        return bool(_CODE_REJECTED.search(resp.text[:2000]))
 
     @staticmethod
     def _otp_in_body(resp: httpx.Response) -> bool:

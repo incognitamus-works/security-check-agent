@@ -42,6 +42,7 @@ from seccheck.checks.auth_session import (
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.models.findings import Finding, Severity
 from seccheck.models.scope import Environment
+from seccheck.safety.dns import is_internal
 from seccheck.safety.harm import looks_destructive
 
 # -- sensitive-field scanner (C8.1 / C8.2) --------------------------------------------------
@@ -91,8 +92,44 @@ def _words(text: str) -> set[str]:
     return {w for w in re.split(r"[^a-z0-9]+", text.lower()) if w}
 
 
-def scan_sensitive(obj: object) -> tuple[set[str], set[str]]:
-    """(secret field names, PII field names) that carry a non-empty value anywhere in a parsed body."""
+def _is_label_catalogue(obj: object) -> bool:
+    """True for a translation file: many texts for people and nothing else (no numbers, flags, ids or lists)."""
+    texts: list[str] = []
+
+    def only_texts(o: object) -> bool:
+        if isinstance(o, dict):
+            return all(only_texts(v) for v in o.values())
+        if isinstance(o, str):
+            texts.append(o)
+            return True
+        return False
+
+    if not isinstance(obj, dict) or not only_texts(obj) or len(texts) < 20:
+        return False
+    return sum(" " in t.strip() or not t.isascii() for t in texts) >= len(texts) / 3
+
+
+# Two-factor setup: the app has to show a new secret (as a QR code) until the account has switched it on.
+_TWO_FACTOR = re.compile(r"2fa|mfa|totp|otp|two[-_]?factor|authenticator", re.I)
+_TWO_FACTOR_ON = frozenset({"setup", "setupcomplete", "enabled", "isenabled", "active", "activated", "enrolled", "confirmed",
+                            "verified", "configured"})  # fmt: skip
+_SETUP_SECRETS = frozenset({"secret", "mfasecret", "totpsecret", "otpsecret"})
+
+
+def _is_pending_setup(o: dict, key: str, path: str) -> bool:
+    """A 2FA secret next to a flag that says 2FA is still off. Once it is on, sending the secret again is a leak."""
+    flags = [v for k, v in o.items() if _norm(str(k)) in _TWO_FACTOR_ON]
+    return (_norm(key) in _SETUP_SECRETS and bool(_TWO_FACTOR.search(f"{path} {' '.join(map(str, o))}"))
+            and False in flags and True not in flags)  # fmt: skip
+
+
+def scan_sensitive(obj: object, path: str = "") -> tuple[set[str], set[str]]:
+    """(secret field names, PII field names) that carry a non-empty value anywhere in a parsed body.
+
+    ``path`` is where the body came from; it helps to recognise a two-factor setup answer.
+    """
+    if _is_label_catalogue(obj):
+        return set(), set()
     secrets_found: set[str] = set()
     pii_found: set[str] = set()
 
@@ -102,7 +139,8 @@ def scan_sensitive(obj: object) -> tuple[set[str], set[str]]:
                 if v:  # non-empty value only
                     n = _norm(str(k))
                     if n in SECRET_KEYS:
-                        secrets_found.add(str(k))
+                        if not _is_pending_setup(o, str(k), path):
+                            secrets_found.add(str(k))
                     elif n in PII_KEYS:
                         pii_found.add(str(k))
                 walk(v)
@@ -187,7 +225,7 @@ class DataExposureModule(CheckModule):
         body = _json(r)
         if body is None:
             return []
-        secret_fields, pii_fields = scan_sensitive(body)
+        secret_fields, pii_fields = scan_sensitive(body, urlsplit(url).path)
         if not secret_fields and not pii_fields:
             return []
         ev = record(rc, check_id, r, f"sensitive fields in {label}")
@@ -256,7 +294,7 @@ class DataExposureModule(CheckModule):
             return []
         ctype = r.headers.get("content-type", "").lower()
         body = _json(r)
-        secret_fields, pii_fields = scan_sensitive(body) if body is not None else (set(), set())
+        secret_fields, pii_fields = scan_sensitive(body, urlsplit(url).path) if body is not None else (set(), set())
         is_document = any(t in ctype for t in _DOC_TYPES)
         is_record_list = isinstance(body, list) and len(body) >= 1
         if not (secret_fields or pii_fields or is_document or is_record_list):
@@ -288,13 +326,20 @@ class DataExposureModule(CheckModule):
     async def _search_exposure(self, rc: RunContext, check_id: str) -> list[FindingDraft]:
         out: list[FindingDraft] = []
         out += await self._robots_disclosure(rc, check_id)
-        out += await self._indexable_pages(rc, check_id)
+        if _not_public(urlsplit(rc.scope.target).hostname or ""):
+            rc.note(check_id, "search engines can't reach this address (this machine or an internal network); whether pages "
+                              "can be indexed is judged on the deployed site")  # fmt: skip
+        elif rc.scratch.get("robots_blocks_all"):
+            rc.note(check_id, "robots.txt keeps all search engines out (Disallow: /), so indexable pages are not reported")
+        else:
+            out += await self._indexable_pages(rc, check_id)
         return out
 
     async def _robots_disclosure(self, rc: RunContext, check_id: str) -> list[FindingDraft]:
         r = await fetch(rc, check_id, join(rc.scope.target, "robots.txt"))
         disallows: list[str] = []
         if r is not None and r.status_code < 400 and "text" in r.headers.get("content-type", "").lower():
+            rc.scratch["robots_blocks_all"] = blocks_everyone(r.text)
             for line in r.text.splitlines():
                 if line.strip().lower().startswith("disallow:"):
                     path = line.split(":", 1)[1].strip()
@@ -465,6 +510,33 @@ class DataExposureModule(CheckModule):
         if same:
             return VerifyResult(True, tuple(e for d in same for e in d.evidence_ids), "probed again: still present")
         return VerifyResult(False, (), "probed again: not seen the second time")
+
+
+def blocks_everyone(robots: str) -> bool:
+    """True if robots.txt tells every crawler to stay out of the whole site, with no exceptions."""
+    groups: list[tuple[set[str], list[tuple[str, str]]]] = []
+    for line in robots.splitlines():
+        key, _, value = line.split("#")[0].partition(":")
+        key, value = key.strip().lower(), value.strip()
+        if key == "user-agent":
+            if not groups or groups[-1][1]:  # agents named one after another share the rules below them
+                groups.append((set(), []))
+            groups[-1][0].add(value.lower())
+        elif key in ("allow", "disallow") and groups:
+            groups[-1][1].append((key, value))
+    closed = [("disallow", "/") in rules and not any(k == "allow" and v for k, v in rules) for _, rules in groups]
+    return any("*" in agents for agents, _ in groups) and all(closed)
+
+
+def _not_public(host: str) -> bool:
+    """True if the address only works on this machine or on an internal network."""
+    host = host.strip("[]").lower()
+    if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        return True
+    try:
+        return is_internal(host)
+    except ValueError:
+        return False
 
 
 def _noindex(r: httpx.Response) -> bool:

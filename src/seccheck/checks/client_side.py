@@ -10,18 +10,17 @@ need state-changing or cache-affecting requests and come with later modules.
 from __future__ import annotations
 
 import re
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from collections.abc import Callable
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
-from seccheck.checks._common import ProbeModule, fetch, header, join, no_fragment, record, target
+from seccheck.checks._common import ProbeModule, fetch, header, join, no_fragment, origin, record, target
 from seccheck.checks.base import FindingDraft, RunContext
 from seccheck.models.findings import Severity
+from seccheck.recon.parse import REDIRECT_PARAMS, names_redirect
 
 CORS_TEST_ORIGIN = "https://seccheck-cors-test.invalid"
 REDIRECT_TEST_URL = "https://seccheck-redirect-test.invalid/landing"
-REDIRECT_PARAMS = frozenset({
-    "redirect", "redirect_uri", "redirect_url", "redirecturl", "redirectto", "url", "next", "return", "returnto",
-    "return_to", "returnurl", "return_url", "to", "goto", "dest", "destination", "continue", "target", "rurl", "forward",
-})  # fmt: skip
+ALLOWED_INSIDE = "seccheck-allowed"  # marks a test value that carries an address the site itself uses
 HSTS_MIN_AGE = 15_552_000  # 180 days
 
 _SCRIPT_RE = re.compile(r"<script\b([^>]*)>", re.I)
@@ -34,6 +33,18 @@ def _draft(title: str, sev: Severity, url: str, desc: str, impact: str, fix: str
     return FindingDraft(title=title, severity=sev, url=url, description=desc, business_impact=impact,
                         recommendation=fix, evidence_ids=(ev,), tags=tags,
                         reproduction=repro or (f"GET {url}", "Look at the response headers."))  # fmt: skip
+
+
+def _with_redirect(url: str, value: Callable[[str], str]) -> str:
+    """The URL with its redirect parameters set to ``value(old value)``."""
+    parts = urlsplit(url)
+    q = [(k, value(v) if k.lower() in REDIRECT_PARAMS else v) for k, v in parse_qsl(parts.query, keep_blank_values=True)]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(q), ""))
+
+
+def _leads_away(url: str) -> bool:
+    """True if a redirect parameter already holds a full address."""
+    return any(k.lower() in REDIRECT_PARAMS and v.startswith(("http://", "https://")) for k, v in parse_qsl(urlsplit(url).query))
 
 
 def _is_html(ct: str | None) -> bool:
@@ -78,18 +89,18 @@ class ClientSideModule(ProbeModule):
         return urls
 
     async def _redirect_targets(self, check_id: str, rc: RunContext) -> list[str]:
-        urls = []
+        own = origin(target(rc)) + "/"
+        seen: list[str] = []  # URLs with a redirect parameter, as the site itself uses them where known
         for e in rc.sitemap.endpoints:
             names = [q for q in e.query_params if q.lower() in REDIRECT_PARAMS]
             if names and e.method in ("GET", None) and "{" not in e.path:
-                urls.append(join(target(rc), e.path) + "?" + urlencode({names[0]: REDIRECT_TEST_URL}))
-        for p in rc.sitemap.pages:
-            parts = urlsplit(p.url)
-            q = parse_qsl(parts.query, keep_blank_values=True)
-            if any(k.lower() in REDIRECT_PARAMS for k, _ in q):
-                new_q = [(k, REDIRECT_TEST_URL if k.lower() in REDIRECT_PARAMS else v) for k, v in q]
-                urls.append(urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(new_q), "")))
-        return urls[:10]
+                used = next((x for x in e.examples if x.startswith(own) and names_redirect(x)), None)
+                seen.append(used or join(target(rc), e.path) + "?" + urlencode({names[0]: ""}))
+        seen += [p.url for p in rc.sitemap.pages if names_redirect(p.url)]
+        plain = [_with_redirect(u, lambda _: REDIRECT_TEST_URL) for u in seen]
+        # An allow-list that only looks for an allowed address *somewhere* in the value lets this one through.
+        around = [_with_redirect(u, lambda v: f"{REDIRECT_TEST_URL}?{ALLOWED_INSIDE}={v}") for u in seen if _leads_away(u)]
+        return list(dict.fromkeys(plain))[:10] + list(dict.fromkeys(around))[:5]
 
     async def _script_pages(self, check_id: str, rc: RunContext) -> list[str]:
         urls = [no_fragment(target(rc))]
@@ -257,7 +268,9 @@ class ClientSideModule(ProbeModule):
             return []
         return [_draft(
             "Open redirect", Severity.MEDIUM, url,
-            f"The URL sends visitors to any site named in its parameter (here {REDIRECT_TEST_URL}).",
+            (f"The URL redirects to listed addresses, but accepts any other site ({REDIRECT_TEST_URL}) as long as a listed "
+             "address appears somewhere in the value." if f"{ALLOWED_INSIDE}=" in unquote(url)
+             else f"The URL sends visitors to any site named in its parameter (here {REDIRECT_TEST_URL})."),
             "Phishing links that start with your domain look trustworthy; open redirects also help steal OAuth "
             "tokens.",
             "Redirect only to relative paths or to an allow-list of your own hosts, matched exactly.",

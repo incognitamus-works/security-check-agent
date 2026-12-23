@@ -327,3 +327,12 @@ def test_lab_chatbot(ctx_factory):
     # The bot's two data leaks also combine into one chain.
     assert [t.split(":")[0] for t in found.pop("C8.3")] == ["Bulk customer data theft"]
     assert found == WEAK
+
+
+def test_endpoint_from_the_sites_script():
+    sm = site_map(SHOP, Feature.CHATBOT)
+    sm.endpoints += [Endpoint(method=None, path="/rest/chatbot", host="shop.test", api=True, sources=["js"]),
+                     Endpoint(method="POST", path="/rest/chatbot/respond", host="shop.test", api=True, sources=["js"],
+                              body_params=["mode", "query"])]  # fmt: skip
+    ep = find_endpoint(_rc(sm))
+    assert (ep.url, ep.message_field, ep.unfilled) == (SHOP + "/rest/chatbot/respond", "query", ("mode",))

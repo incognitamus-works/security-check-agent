@@ -87,6 +87,12 @@ def path_words(path: str) -> set[str]:
     return set(_WORD_RE.findall(_CAMEL_RE.sub(" ", path).lower()))
 
 
+def _names(kind: str, segment: str) -> bool:
+    """True if a path segment names this kind of object: basket -> /basket, /my-baskets, but not /basket-items."""
+    found = _WORD_RE.findall(_CAMEL_RE.sub(" ", segment).lower())
+    return any(w in (kind, kind + "s", kind + "es") for w in ("".join(found), *found[-1:]))
+
+
 def safe_to_get(path: str) -> bool:
     """A GET on this path is read-only as far as its words tell (and it isn't destructive-looking)."""
     return not (path_words(path) & SIDE_EFFECT_WORDS) and not looks_destructive(path)
@@ -314,12 +320,12 @@ class AccessControlModule(CheckModule):
             last = e.path.rsplit("/", 1)[-1]
             if last not in _PLACEHOLDERS or sum(e.path.count(p) for p in _PLACEHOLDERS) != 1:
                 continue
-            words = path_words(e.path)
+            holder = e.path.split("/")[-2]  # what the id is an id of; any other id would be somebody else's object
             for owner, other in ((b, a), (a, b)):
                 for key, val in owner.session.ids.items():
                     k = key.lower()
                     hint = _ID_HINTS.get(k) or (k[:-2] if k.endswith("id") and len(k) > 2 else None)
-                    if hint and hint in words:
+                    if hint and _names(hint, holder):
                         add(e.path, e.path[: -len(last)] + val, owner, other)
 
         # 2. Items one account sees in a listing and the other doesn't: ask for them by id as the other.
