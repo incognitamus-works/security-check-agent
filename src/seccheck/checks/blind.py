@@ -207,7 +207,7 @@ class BlindCallbackModule(CheckModule):
         ev_req = rc.evidence.record_http(resp, check_id="C5.4", label=f"ssrf probe {sink.field}")
         hits = await cb.wait(token)
         if hits is None:
-            rc.note("C5.4", "the callback API could not be read (scope or network), so SSRF was not confirmed")
+            rc.partial("C5.4", "the callback API could not be read (scope or network), so SSRF was not confirmed")
             return None
         if not hits:
             return None
@@ -265,7 +265,7 @@ class BlindCallbackModule(CheckModule):
         ev_req = rc.evidence.record_http(resp, check_id="C5.7", label="xxe probe")
         hits = await cb.wait(token)
         if hits is None:
-            rc.note("C5.7", "the callback API could not be read (scope or network), so XXE was not confirmed")
+            rc.partial("C5.7", "the callback API could not be read (scope or network), so XXE was not confirmed")
             return None
         if not hits:
             return None

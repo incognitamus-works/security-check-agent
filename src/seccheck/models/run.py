@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from seccheck.models.checks import CATALOG
 from seccheck.models.config_review import ConfigReview
 from seccheck.models.findings import CheckOutcome, Finding, OutcomeStatus
+from seccheck.models.retest import Retest
 
 
 class SkippedAction(BaseModel):
@@ -84,6 +85,7 @@ class RunResult(BaseModel):
     skipped_actions: list[SkippedAction] = Field(default_factory=list)
     purchases: list[PurchaseRow] = Field(default_factory=list)  # every order placed or tried (R7.5)
     config_review: ConfigReview | None = None  # section 7, owner-reported; never mixed with findings
+    retest: Retest | None = None  # set by `seccheck retest`: what became of an earlier run's findings
     notes: list[str] = Field(default_factory=list)
     requests_sent: int = 0
     audit_head: AuditHeadRef | None = None

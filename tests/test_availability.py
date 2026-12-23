@@ -52,7 +52,8 @@ def drive(ctx_factory, site, sm, check, *, timer=None, approver=None, scope_kw=N
             rc = SimpleNamespace(scope=ctx.scope, env={}, sitemap=sm, http=client,
                                  gate=HarmGate(ctx, approver or NoApprover()),
                                  evidence=SimpleNamespace(record_http=lambda *a, **k: "ev"), scratch={},
-                                 notes={}, note=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
+                                 notes={}, note=lambda cid, t: rc.notes.setdefault(cid, []).append(t),
+                                 partial=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
             return await module.run(check, rc), ctx, rc, seen
 
     return run(go())
@@ -157,7 +158,7 @@ def test_c6_1_verify_reproduces(ctx_factory):
             rc = SimpleNamespace(scope=ctx.scope, env={}, sitemap=search_map(), http=client,
                                  gate=HarmGate(ctx, NoApprover()),
                                  evidence=SimpleNamespace(record_http=lambda *a, **k: "ev"), scratch={},
-                                 notes={}, note=lambda *a: None)  # fmt: skip
+                                 notes={}, note=lambda *a: None, partial=lambda *a: None)  # fmt: skip
             f = SimpleNamespace(url=finding.url, title=finding.title, tags=finding.tags)
             return await AvailabilityModule().verify("C6.1", f, rc)
 
@@ -464,7 +465,7 @@ def test_c6_9_verify_reproduces(ctx_factory):
             rc = SimpleNamespace(scope=ctx.scope, env={}, sitemap=bulk_map(), http=client,
                                  gate=HarmGate(ctx, NoApprover()),
                                  evidence=SimpleNamespace(record_http=lambda *a, **k: "ev"), scratch={},
-                                 notes={}, note=lambda *a: None)  # fmt: skip
+                                 notes={}, note=lambda *a: None, partial=lambda *a: None)  # fmt: skip
             f = SimpleNamespace(url=finding.url, title=finding.title, tags=finding.tags)
             return await AvailabilityModule().verify("C6.9", f, rc)
 

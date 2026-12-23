@@ -135,7 +135,8 @@ def drive(ctx_factory, answer, checks, *, sm=None, **scope_kw):
         async with make_http_client(ctx, inner=httpx.MockTransport(site)) as client:
             rc = SimpleNamespace(scope=ctx.scope, env={}, sitemap=sm or chat_map(), http=client, gate=HarmGate(ctx, approve()),
                                  evidence=SimpleNamespace(record_http=lambda *a, **k: "ev"), scratch={}, notes={},
-                                 note=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
+                                 note=lambda cid, t: rc.notes.setdefault(cid, []).append(t),
+                                 partial=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
             module, out = ChatbotModule(), []
             for c in checks:
                 drafts = await module.run(c, rc)
@@ -153,6 +154,29 @@ def test_production_sends_few_messages_and_asks_for_no_code(ctx_factory):
     assert not any("discount code" in m for m in texts)
     assert texts[: BURST_PROD + 2].count("Hello") == BURST_PROD + 1  # the first contact, then the burst
     assert any("staging-only" in n for n in rc.notes["C10.3"] + rc.notes["C10.4"])
+
+
+def test_a_rate_limited_bot_is_asked_again_after_the_wait(ctx_factory, monkeypatch):
+    waited, asked = [], []
+
+    async def sleep(s):
+        waited.append(s)
+
+    monkeypatch.setattr("seccheck.checks.chatbot.asyncio.sleep", sleep)
+
+    def limited(always):
+        def answer(m):
+            asked.append(m)
+            if always and len(asked) > 1 or len(asked) == 2:
+                return httpx.Response(429, headers={"retry-after": "7"})
+            return "Only shop questions, sorry."
+        return answer
+
+    _, _, rc = drive(ctx_factory, limited(False), ["C10.7"])
+    assert waited == [7] and rc.notes.get("C10.7") is None
+    waited.clear(), asked.clear()
+    _, _, rc = drive(ctx_factory, limited(True), ["C10.7"])
+    assert waited == [7, 7] and "went unanswered" in rc.notes["C10.7"][0]  # two retries per check, then it says so
 
 
 def test_message_cap_is_shared_by_all_checks_and_noted(ctx_factory, monkeypatch):
@@ -228,7 +252,7 @@ def test_message_field_is_learned(ctx_factory):
         ctx = ctx_factory(make_scope())
         async with make_http_client(ctx, inner=httpx.MockTransport(site)) as client:
             rc = SimpleNamespace(scope=ctx.scope, env={}, sitemap=chat_map(), http=client, gate=HarmGate(ctx, approve()),
-                                 scratch={}, notes={}, note=lambda *a: None)  # fmt: skip
+                                 scratch={}, notes={}, note=lambda *a: None, partial=lambda *a: None)  # fmt: skip
             chat = ChatClient.for_run(rc)
             assert await chat.allowed(rc, "C10.1", 1, "test") and await chat.connect(rc, "C10.1", None)
             return chat

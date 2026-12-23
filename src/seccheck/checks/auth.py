@@ -93,7 +93,7 @@ class AuthModule(CheckModule):
     async def _session_handling(self, rc: RunContext) -> list[FindingDraft]:
         session = await self._user_session(rc)
         if not session.authenticated:
-            rc.note("C2.6", f"could not establish a session ({session.detail or 'login did not return one'}); "
+            rc.partial("C2.6", f"could not establish a session ({session.detail or 'login did not return one'}); "
                             "session-cookie checks need a working login")  # fmt: skip
             return []
 
@@ -217,7 +217,7 @@ class AuthModule(CheckModule):
             rc.http.cookies.clear()
             fake = await attempt_login(rc, "C2.3", unknown, url=url, label="enumeration: unknown account, wrong password")
         if real.status is None or fake.status is None:  # a request couldn't be sent (gate/scope/network)
-            rc.note("C2.3", "could not send both comparison logins; enumeration not assessed")
+            rc.partial("C2.3", "could not send both comparison logins; enumeration not assessed")
             return []
         if real.status != fake.status:
             return [FindingDraft(
@@ -259,7 +259,7 @@ class AuthModule(CheckModule):
         try:
             prepared = await prepare_login(rc, "C2.1", guess())
         except LoginUnavailableError as e:
-            rc.note("C2.1", f"{e.detail}; brute-force protection not assessed")
+            rc.partial("C2.1", f"{e.detail}; brute-force protection not assessed")
             return []
         url = prepared.url
         intent = ActionIntent(
@@ -300,14 +300,14 @@ class AuthModule(CheckModule):
 
         throttled = throttled or any(s in (429, 423) for s in statuses)
         if not statuses:
-            rc.note("C2.1", "no attempts completed; brute-force protection not assessed")
+            rc.partial("C2.1", "no attempts completed; brute-force protection not assessed")
             return []
         if throttled:
             rc.note("C2.1", f"the login endpoint began refusing or slowing attempts (status {sorted(set(statuses))}) within "
                             f"{len(statuses)} tries")  # fmt: skip
             return []
         if len(statuses) < BRUTE_FORCE_ATTEMPTS:  # too few tries to say there is no limit
-            rc.note("C2.1", f"only {len(statuses)} of {BRUTE_FORCE_ATTEMPTS} attempts could be sent; "
+            rc.partial("C2.1", f"only {len(statuses)} of {BRUTE_FORCE_ATTEMPTS} attempts could be sent; "
                             "brute-force protection not assessed")  # fmt: skip
             return []
         return [FindingDraft(

@@ -172,19 +172,19 @@ class PaymentsModule(CheckModule):
         with isolated_jar(rc):
             s = await login_isolated(rc, users[0], "C4.1")
             if not s.authenticated:
-                rc.note("C4.1", f"could not log in the test account ({s.detail or 'no session'}); not assessed")
+                rc.partial("C4.1", f"could not log in the test account ({s.detail or 'no session'}); not assessed")
                 return []
             bid = _basket_id(s)
             if bid is None:
-                rc.note("C4.1", "the login response names no basket id, so the test account's own basket can't be used")
+                rc.partial("C4.1", "the login response names no basket id, so the test account's own basket can't be used")
                 return []
             product, catalogue = await self._a_product(rc, shop, s)
             if product is None or catalogue is None:
-                rc.note("C4.1", "no product with a listed price was found to compare a tampered price against")
+                rc.partial("C4.1", "no product with a listed price was found to compare a tampered price against")
                 return []
             added = await self._add_priced(rc, shop, s, bid, product)
             if added is None:
-                rc.note("C4.1", "adding one item with a client price field was refused or failed, so price handling "
+                rc.partial("C4.1", "adding one item with a client price field was refused or failed, so price handling "
                                 "was not assessed")  # fmt: skip
                 return []
             item_id, echoed = added
@@ -288,7 +288,7 @@ class PaymentsModule(CheckModule):
         with isolated_jar(rc):
             s = await login_isolated(rc, users[0], "C4.4")
             if not s.authenticated:
-                rc.note("C4.4", f"could not log in the test account ({s.detail or 'no session'}); not assessed")
+                rc.partial("C4.4", f"could not log in the test account ({s.detail or 'no session'}); not assessed")
                 return []
             token = f"SECCHECK-{secrets.token_hex(4)}"
             body = {"code": token, "voucher": token, "id": token, "reference": token}
@@ -455,7 +455,7 @@ class PaymentsModule(CheckModule):
         with isolated_jar(rc):  # send with no session: a webhook should be authenticated by its signature, not a cookie
             resp = await self._send(rc, "C4.6", method, url, None, json=body)
         if resp is None:
-            rc.note("C4.6", "the webhook request could not be sent (out of scope or connection failed)")
+            rc.partial("C4.6", "the webhook request could not be sent (out of scope or connection failed)")
             return []
         ev = rc.evidence.record_http(resp, check_id="C4.6", label="forged unsigned payment webhook")
         if resp.status_code in (401, 403) or resp.status_code == 400 and "sign" in resp.text.lower():
@@ -463,7 +463,7 @@ class PaymentsModule(CheckModule):
                             "verify a signature")  # fmt: skip
             return []
         if resp.status_code >= 400:
-            rc.note("C4.6", f"the webhook answered HTTP {resp.status_code} to the forged notification; not a clear "
+            rc.partial("C4.6", f"the webhook answered HTTP {resp.status_code} to the forged notification; not a clear "
                             "accept, so no finding (it may validate the body before the signature)")  # fmt: skip
             return []
         return [FindingDraft(

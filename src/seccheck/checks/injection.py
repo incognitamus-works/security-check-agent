@@ -244,7 +244,7 @@ class InjectionModule(CheckModule):
         with isolated_jar(rc):
             session = await login_isolated(rc, users[0], check_id)
             if not session.authenticated:
-                rc.note(check_id, f"probed logged out: {session.detail or 'the login did not work'}")
+                rc.partial(check_id, f"probed logged out: {session.detail or 'the login did not work'}")
             headers = identity_headers(rc, session if session.authenticated else None)
             return await self._probe_all(rc, check_id, targets, headers)
 

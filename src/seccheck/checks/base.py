@@ -91,6 +91,7 @@ class RunContext:
     purchases: SpendLedger | None = None  # the only way to pay (R7); refunds everything at the end of the run
     scratch: dict[str, object] = field(default_factory=dict)  # modules may share state (e.g. a logged-in session)
     notes: dict[str, list[str]] = field(default_factory=dict)  # check id -> notes for its outcome
+    unjudged: set[str] = field(default_factory=set)  # checks that could not judge everything they should have
 
     @property
     def scope(self) -> Scope:
@@ -99,6 +100,15 @@ class RunContext:
     def note(self, check_id: str, text: str) -> None:
         """Say something about how a check ran ("nuclei not available; header checks only"). Goes in the report."""
         self.notes.setdefault(check_id, []).append(text)
+
+    def partial(self, check_id: str, text: str) -> None:
+        """A note that also says the check could not really judge ("login failed; not assessed").
+
+        Finding nothing then proves nothing, so a retest must not call an earlier finding fixed (B16).
+        Don't use it when the site refused the attack: that is a result.
+        """
+        self.unjudged.add(check_id)
+        self.note(check_id, text)
 
 
 class CheckModule(ABC):

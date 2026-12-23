@@ -80,6 +80,7 @@ class CheckOutcome(BaseModel):
     status: OutcomeStatus
     reason: str | None = None
     finding_ids: list[str] = Field(default_factory=list)
+    incomplete: bool = False  # it ran but could not judge everything (the reason says what), so no finding proves little
 
     @field_validator("check_id")
     @classmethod

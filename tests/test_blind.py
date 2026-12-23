@@ -43,7 +43,8 @@ def drive(ctx_factory, site, sm, check, *, approver=APPROVE):
                                  evidence=SimpleNamespace(record_http=lambda *a, **k: "ev",
                                                           record_note=lambda *a, **k: "evn"),
                                  scratch={}, notes={},
-                                 note=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
+                                 note=lambda cid, t: rc.notes.setdefault(cid, []).append(t),
+                                 partial=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
             return await BlindCallbackModule().run(check, rc), ctx, rc, seen
 
     return run(go())
@@ -136,7 +137,7 @@ def test_c5_4_not_applicable_without_callback(ctx_factory):
         async with make_http_client(ctx, inner=httpx.MockTransport(ssrf_site(vulnerable=True))) as client:
             rc = SimpleNamespace(scope=ctx.scope, env={}, sitemap=ssrf_map(), http=client,
                                  gate=HarmGate(ctx, APPROVE), evidence=SimpleNamespace(), scratch={}, notes={},
-                                 note=lambda *a: None)  # fmt: skip
+                                 note=lambda *a: None, partial=lambda *a: None)  # fmt: skip
             return await BlindCallbackModule().run("C5.4", rc)
 
     with pytest.raises(NotApplicableError, match="callback"):

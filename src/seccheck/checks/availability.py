@@ -400,7 +400,7 @@ class AvailabilityModule(CheckModule):
             return []
         n_small, n_big = _record_count(small), _record_count(big)
         if n_small is None or n_big is None:
-            rc.note(check_id, f"{t.label}: response was not a JSON list, so page size couldn't be measured")
+            rc.partial(check_id, f"{t.label}: response was not a JSON list, so page size couldn't be measured")
             return []
         if n_big >= UNCAPPED_MIN and n_big >= max(n_small, 1) * GROWTH:
             ev = record(rc, check_id, big, f"page size {t.param} honoured ({n_big} records)")

@@ -217,7 +217,7 @@ class MoneyModule(CheckModule):
 
             control = await self._add(rc, shop, a, bid, product, 1, "a normal quantity of 1")
             if control is None:
-                rc.note("C4.2", "adding one item with {ProductId, BasketId, quantity} did not work; this basket "
+                rc.partial("C4.2", "adding one item with {ProductId, BasketId, quantity} did not work; this basket "
                                 "API has another shape, so quantity handling was not assessed")  # fmt: skip
                 return []
             await self._remove(rc, shop, a, control)
@@ -311,7 +311,7 @@ class MoneyModule(CheckModule):
             own = await self._apply(rc, shop, a, _basket_id(a), probe, "its own basket")
             other = await self._apply(rc, shop, a, _basket_id(b), probe, "the other test account's basket")
         if own is None or other is None:
-            rc.note("C4.3", "could not send both coupon requests; coupon handling not assessed")
+            rc.partial("C4.3", "could not send both coupon requests; coupon handling not assessed")
             return []
         if other.status_code != own.status_code or own.status_code in (401, 403):
             rc.note("C4.3", f"the coupon endpoint answered HTTP {other.status_code} for another account's basket "

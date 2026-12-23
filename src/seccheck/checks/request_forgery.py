@@ -47,7 +47,7 @@ class RequestForgeryModule(CheckModule):
                             f"'{cookie_name}' is {detail}, which blocks the cross-site request")  # fmt: skip
             return []
         if cookie_name is None:
-            rc.note("C7.2", f"{len(unprotected)} state-changing form(s) have no anti-CSRF token field, but no session "
+            rc.partial("C7.2", f"{len(unprotected)} state-changing form(s) have no anti-CSRF token field, but no session "
                             "cookie was seen (the site may authenticate with a bearer token, which CSRF can't reach); "
                             "not reported")  # fmt: skip
             return []

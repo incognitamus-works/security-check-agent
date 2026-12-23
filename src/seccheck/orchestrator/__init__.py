@@ -3,6 +3,7 @@
 from seccheck.orchestrator.advisor import AcceptedOrder, Advisor, PlanView, PriorityAdvisor, accept_order, default_order
 from seccheck.orchestrator.chains import RULES, ChainMatch, ChainRule, find_chains
 from seccheck.orchestrator.loop import Orchestrator, SiteMapMismatchError, run_orchestrator
+from seccheck.orchestrator.retest import RetestError, load_previous, run_retest
 from seccheck.orchestrator.untrusted import fence
 
 __all__ = [
@@ -14,10 +15,13 @@ __all__ = [
     "Orchestrator",
     "PlanView",
     "PriorityAdvisor",
+    "RetestError",
     "SiteMapMismatchError",
     "accept_order",
     "default_order",
     "fence",
     "find_chains",
+    "load_previous",
     "run_orchestrator",
+    "run_retest",
 ]

@@ -25,7 +25,8 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B13a | Catch-up: logged-in crawl and the high-priority checks left over from C2, C3, C4 and C7 | Done (logged-in crawl, form login, 7 account/access checks, and the 6 money checks C4.1/C4.4/C4.5/C4.6/C4.7/C4.11 with a capped parallel-burst allowance) |
 | B14 | C5 injection, C6 availability (capped), the rest of C8 | Done (C6.4 and C6.8 left out by design; all of C5: SQLi, XSS, command injection/SSTI, path traversal, SSRF, XXE, file upload, email injection, CSV injection; all read-only C6: missing rate limits, unbounded pagination, slow-endpoint timing map, cache bypass / origin-IP exposure, scraping resistance; read-only rest of C8: PII in API responses, export/share-link leaks, search-engine exposure; gated feature abuse: email/SMS bombing, content abuse; bounded large-payload and account-export checks) |
 | B15 | C10 chatbot checks (prompt injection, data leaks, money promises, cost limits, permissions, output handling, off-topic answers) and the §7 config questionnaire (`seccheck config-review`) | Done (tested on a scripted lab bot, not yet on a real AI model) |
-| B16+ | HTML report and re-test, benchmark, platform modules (C9), and finally — once the backend is complete and functional — a local web console (start a run, watch each section's progress and pass/finding counts, read the final report in-page). C6.4 ReDoS and C6.8 load test left out by design; destructive account deletion (C8.8) left for a throwaway-account test | Planned |
+| B16 | `report.html` (one self-contained file with the evidence inside), a score that orders findings within a severity, and `seccheck retest` (fixed / still present / could not be retested) | Done |
+| B17+ | Benchmark, platform modules (C9), and finally — once the backend is complete and functional — a local web console (start a run, watch each section's progress and pass/finding counts, read the final report in-page). C6.4 ReDoS and C6.8 load test left out by design; destructive account deletion (C8.8) left for a throwaway-account test | Planned |
 
 ## How it stays safe
 
@@ -83,10 +84,16 @@ Full run: recon, plan, run the installed check modules, verify and chain finding
 .venv\Scripts\seccheck run lab\scope.juiceshop.yaml --env-file lab\.env.lab
 ```
 
-At the end it writes `report.md` and `report.json` next to `results.json` (`--no-report` to skip). To make the report again for an earlier run, without sending anything:
+At the end it writes `report.html`, `report.md` and `report.json` next to `results.json` (`--no-report` to skip). To make the report again for an earlier run, without sending anything:
 
 ```powershell
 .venv\Scripts\seccheck report runs\<id> --scope lab\scope.juiceshop.yaml --env-file lab\.env.lab
+```
+
+After a fix, test the earlier findings again. This makes a new run and report that says for each one: fixed, still present, or could not be retested:
+
+```powershell
+.venv\Scripts\seccheck retest <id> --scope lab\scope.juiceshop.yaml --env-file lab\.env.lab
 ```
 
 For C1.2, nuclei runs in Docker on a network whose only way out is the scoping proxy. Set it up once (pulls a pinned 1.3 GB image and the templates); without it, C1.2 checks version headers only, and `--no-nuclei` skips it:
