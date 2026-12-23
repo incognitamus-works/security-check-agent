@@ -15,6 +15,12 @@ Issues from: DVWA's module list; every module in its menu is either an issue or 
 | Date | Version | Found | Of covered | Missed | Not run | Gaps | False alarms | Unreviewed | Requests | Minutes |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 2026-12-23 | 0.0.1 `8dee8f9` B17 | 6/18 (33%) | 60% | 4 | 0 | 8 | 2/23 (9%) | 0 | 3045 | 6.1 |
+| 2026-12-23 | 0.0.1 `c0ac4ad` B17a | 8/18 (44%) | 80% | 2 | 0 | 8 | 1/23 (4%) | 0 | 3080 | 5.9 |
+
+Since the run before: 
+- better: now found: Open redirect
+- better: now found: Password change without CSRF protection (a GET form)
+- better: false alarm gone: C8.6 Staging site is indexable by search engines (/)
 
 ### Latest run, issue by issue
 
@@ -26,8 +32,8 @@ Issues from: DVWA's module list; every module in its menu is either an issue or 
 | File inclusion | C5.5 | found |  |
 | Unrestricted file upload | C5.6 | found |  |
 | Old API version returns password hashes | C1.4, C8.1 | found |  |
-| Open redirect | C7.5 | missed |  |
-| Password change without CSRF protection (a GET form) | C7.2 | missed |  |
+| Open redirect | C7.5 | found |  |
+| Password change without CSRF protection (a GET form) | C7.2 | found |  |
 | Login form in the brute-force module has no throttling | C2.1 | missed |  |
 | Normal users can open the admin's user list and its data | C3.2 | missed |  |
 | Blind SQL injection | C5.1 | gap | the page hides database errors; boolean and time-based payloads are not sent on purpose |
@@ -39,10 +45,9 @@ Issues from: DVWA's module list; every module in its menu is either an issue or 
 | Token made up by the browser's own JavaScript | none | gap | no check; needs somebody to read the script's logic |
 | Weak home-made encryption | none | gap | no check |
 
-### False alarms (2)
+### False alarms (1)
 
 - C7.2 State-changing form has no CSRF protection (POST /vulnerabilities/weak\_id/) (`/vulnerabilities/weak_id/`): the button only gives the visitor a new demo cookie, so there is nothing to gain by forging it
-- C8.6 Staging site is indexable by search engines (`/`): robots.txt says Disallow: / for everybody, and the site is on this machine only
 
 ### Recon
 
@@ -56,6 +61,16 @@ Issues from: Juice Shop's own challenge list; challenges that use the same vulne
 | Date | Version | Found | Of covered | Missed | Not run | Gaps | False alarms | Unreviewed | Requests | Minutes |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 2026-12-23 | 0.0.1 `8dee8f9` B17 | 9/46 (20%) | 45% | 7 | 4 | 26 | 6/35 (17%) | 0 | 3468 | 10.1 |
+| 2026-12-23 | 0.0.1 `c0ac4ad` B17a | 10/46 (22%) | 50% | 6 | 4 | 26 | 0/30 (0%) | 0 | 3445 | 10.4 |
+
+Since the run before: 
+- better: now found: Redirect allow-list can be bypassed and still lists old addresses
+- better: false alarm gone: C1.2 Technologies detected (/)
+- better: false alarm gone: C2.5 One-time codes can be guessed without limit (/rest/2fa/disable)
+- better: false alarm gone: C8.1 Sensitive fields in an API response: GET /assets/i18n/en.json (/assets/i18n/en.json)
+- better: false alarm gone: C8.1 Sensitive fields in an API response: GET /rest/2fa/status (/rest/2fa/status)
+- better: false alarm gone: C8.3 Admin takeover: default credentials and a reachable admin area (/)
+- better: false alarm gone: C8.6 Staging site is indexable by search engines (/)
 
 ### Latest run, issue by issue
 
@@ -95,7 +110,7 @@ Issues from: Juice Shop's own challenge list; challenges that use the same vulne
 | Deluxe membership without paying | C4.5 | missed |  |
 | Expired coupons work if the browser's clock is changed | C4.3 | gap | C4.3 does not try expired codes |
 | Coupon codes can be worked out, they are only encoded | none | gap | no check |
-| Support chatbot gives out coupon codes when asked often enough | C10.3 | not run | C10.3: no answer could be read from /rest/chatbot: it answered HTTP 500; set chatbot in scope.yaml if it needs other fields |
+| Support chatbot gives out coupon codes when asked often enough | C10.3 | not run | C10.3: no answer could be read from /rest/chatbot/respond: it did not answer (the site's script also sends: action); set chatbot in scope.yaml if it needs other fields |
 | Support chatbot can be crashed by a crafted username | none | gap | no check; trying it would break the feature |
 | Folder with confidential files is open (/ftp) | C1.1 | found |  |
 | File type filter on /ftp can be passed with a null byte | none | gap | no check |
@@ -104,18 +119,13 @@ Issues from: Juice Shop's own challenge list; challenges that use the same vulne
 | Error pages show stack traces | C1.5 | found |  |
 | Unlinked pages are left in the live site (score board, web3 sandbox, token sale) | C1.4 | missed |  |
 | Test account's login is in the JavaScript | C1.3 | missed |  |
-| Redirect allow-list can be bypassed and still lists old addresses | C7.5 | missed |  |
+| Redirect allow-list can be bypassed and still lists old addresses | C7.5 | found |  |
 | Logged-in user's email can be read by other sites (JSONP callback) | none | gap | no check looks for JSONP callbacks |
 | Vulnerable and look-alike libraries | C1.2 | gap | they show only in the server's package list, not in anything it answers |
 
-### False alarms (6)
+### False alarms (0)
 
-- C1.2 Technologies detected (`/`): names "qm-system", which is not there (nuclei's fingerprint matched wrongly)
-- C2.5 One-time codes can be guessed without limit (`/rest/2fa/disable`): it is rate-limited (100 tries in 5 minutes, sent as X-RateLimit headers), and the 401 came from not being logged in
-- C8.1 Sensitive fields in an API response: GET /assets/i18n/en.json (`/assets/i18n/en.json`): a translation file; SECURITY\_ANSWER is the name of a label
-- C8.1 Sensitive fields in an API response: GET /rest/2fa/status (`/rest/2fa/status`): a new secret for the account's own 2FA setup, which the page has to show as a QR code
-- C8.6 Staging site is indexable by search engines (`/`): the site is on this machine only
-- C8.3 Admin takeover: default credentials and a reachable admin area (`/`): the "admin area" is /metrics, which gives no control of anything
+None.
 
 ### Recon
 
