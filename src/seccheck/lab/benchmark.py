@@ -257,6 +257,8 @@ def unusable(result: RunResult) -> str | None:
     """Why a run says nothing about the tool's quality (the lab was broken, not the checks), or None."""
     if result.stopped:
         return f"the run stopped early ({result.stopped})"
+    if result.recon.mode != "browser":
+        return "recon did not use the browser, so it saw less of the site than a normal run"
     if not result.recon.logged_in:
         return "recon could not log in as the test account (is the lab set up? seccheck lab setup)"
     return None

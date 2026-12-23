@@ -581,6 +581,7 @@ def benchmark_run(
     from seccheck.lab.benchmark import BenchmarkError, benchmark_scope, git_commit, record, unusable
     from seccheck.lab.setup import LabError
     from seccheck.orchestrator import run_orchestrator
+    from seccheck.recon import ReconLimits
     from seccheck.safety import NoApprover, SafetyContext
 
     keys, history_file, scorecard = _bench_files()
@@ -601,7 +602,9 @@ def benchmark_run(
         ctx.kill.install_sigint()
         typer.echo(f"run {ctx.run_id}: benchmark of {scope.target}; to stop, press Ctrl+C or create {ctx.run_dir / 'STOP'}")
         try:
-            result = asyncio.run(run_orchestrator(ctx, registry=ModuleRegistry(installed_modules()), env=env, approver=NoApprover()))
+            result = asyncio.run(run_orchestrator(  # crawl exactly as `seccheck run` does by default
+                ctx, registry=ModuleRegistry(installed_modules()), env=env, approver=NoApprover(),
+                browser=True, limits=ReconLimits(max_pages=60), login=True))  # fmt: skip
         finally:
             ctx.close()
         if why := unusable(result):

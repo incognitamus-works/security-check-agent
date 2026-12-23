@@ -62,13 +62,13 @@ def finding(check: str, title: str = "x", path: str = "/", status: str = "confir
                    url=f"http://127.0.0.1:3000{path}", description="d", business_impact="i", recommendation="r", found_at=NOW, **kw)  # fmt: skip
 
 
-def make_result(*findings: Finding, not_run: dict[str, str] | None = None, features=("LOGIN", "SEARCH"), logged_in=True,
+def make_result(*findings: Finding, not_run: dict[str, str] | None = None, features=("LOGIN", "SEARCH"), logged_in=True, mode="browser",
                 stopped=None, run_id="run-1", target="http://127.0.0.1:3000") -> RunResult:  # fmt: skip
     not_run = not_run or {}
     return RunResult(
         run_id=run_id, target=target, environment="staging", authorization="lab", started_at=NOW,
         finished_at=NOW + timedelta(minutes=3), stopped=stopped, order=[], requests_sent=100,
-        recon=ReconSummary(mode="browser", pages=1, endpoints=1, api_endpoints=1, features=list(features), flows=[], tech=[],
+        recon=ReconSummary(mode=mode, pages=1, endpoints=1, api_endpoints=1, features=list(features), flows=[], tech=[],
                            logged_in=logged_in),
         outcomes=[CheckOutcome(check_id=c, status=OutcomeStatus.NOT_APPLICABLE if c in not_run else OutcomeStatus.RAN,
                                reason=not_run.get(c)) for c in CATALOG],
@@ -174,7 +174,8 @@ def test_compare():
     assert compare(a, a).better == compare(a, a).worse == []
 
 
-@pytest.mark.parametrize(("kw", "why"), [({"stopped": "budget"}, "stopped early"), ({"logged_in": False}, "could not log in")])
+@pytest.mark.parametrize(("kw", "why"), [({"stopped": "budget"}, "stopped early"), ({"logged_in": False}, "could not log in"),
+                                         ({"mode": "http"}, "did not use the browser")])
 def test_broken_runs_are_not_scored(kw, why):
     assert why in unusable(make_result(**kw))
     assert unusable(make_result()) is None
@@ -277,6 +278,22 @@ def test_cli_score(tmp_path):
     assert wrong.exit_code == 1 and "not of juiceshop" in wrong.output
     unknown = CliRunner().invoke(cli.app, ["benchmark", "score", str(run_dir), "--target", "nope"])
     assert unknown.exit_code == 2 and "no answer key" in unknown.output
+
+
+def test_cli_run_crawls_like_a_normal_run(tmp_path, monkeypatch):
+    """The first recorded benchmark used the plain HTTP crawler by mistake and saw one page of Juice Shop."""
+    seen = {}
+
+    async def fake(ctx, **kw):
+        seen.update(kw)
+        return make_result(target=DVWA_URL, stopped="test")
+
+    monkeypatch.setattr("seccheck.orchestrator.run_orchestrator", fake)
+    env = tmp_path / "env"
+    env.write_text("", encoding="utf-8")
+    res = CliRunner().invoke(cli.app, ["benchmark", "run", "dvwa", "--env-file", str(env), "--runs-dir", str(tmp_path / "runs")])
+    assert res.exit_code == 1 and "not scored, the run stopped early" in res.output
+    assert seen["browser"] is True and seen["login"] is True
 
 
 def test_shipped_scorecard_is_current():

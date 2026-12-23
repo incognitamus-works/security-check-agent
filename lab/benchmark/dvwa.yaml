@@ -113,7 +113,7 @@ false_alarms:
     path: /vulnerabilities/weak_id/
     why: the button only gives the visitor a new demo cookie, so there is nothing to gain by forging it
   - check: C8.6
-    title: ^Staging site is indexable
+    title: indexable by search engines
     why: "robots.txt says Disallow: / for everybody, and the site is on this machine only"
 
 features:
