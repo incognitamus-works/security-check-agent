@@ -13,6 +13,7 @@ runs/
 
 # Real scope files and secrets stay local. Only examples are committed.
 scope.yaml
+config-answers*.yaml
 scopes/
 .env
 .env.*

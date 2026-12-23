@@ -220,6 +220,7 @@ def run_cmd(
     prompt: bool = typer.Option(True, "--prompt/--no-prompt", help="Ask in the terminal about doubtful actions (on_doubtful: ask)"),
     nuclei: bool = typer.Option(True, "--nuclei/--no-nuclei", help="Run nuclei (Docker) for C1.2"),
     report: bool = typer.Option(True, "--report/--no-report", help="Write report.md and report.json at the end"),
+    config_answers: Path | None = typer.Option(None, help="Owner's config review answers (see `seccheck config-review`)"),
     runs_dir: Path = typer.Option(Path("runs"), help="Where run folders are created"),
 ) -> None:
     """Full run: recon, plan, run the installed check modules, verify, chain; writes runs/<id>/results.json and the report."""
@@ -244,6 +245,7 @@ def run_cmd(
     registry = ModuleRegistry(modules)
     interactive = prompt and scope.on_doubtful == "ask" and sys.stdin.isatty()
     approver = ConsoleApprover() if interactive else NoApprover()
+    review = _config_review(scope, config_answers, can_ask=prompt and sys.stdin.isatty())
 
     ctx = SafetyContext.create(scope, runs_dir=runs_dir)
     ctx.kill.install_sigint()
@@ -253,7 +255,7 @@ def run_cmd(
         typer.secho("  doubtful actions will be skipped: nobody is at the terminal to approve them", fg=typer.colors.YELLOW)
     try:
         result = asyncio.run(run_orchestrator(
-            ctx, sm, registry=registry, env=env, approver=approver,
+            ctx, sm, registry=registry, env=env, approver=approver, config_review=review,
             **({} if sm else {"browser": browser, "limits": ReconLimits(max_pages=max_pages), "login": login}),
         ))  # fmt: skip
     except SiteMapMismatchError as e:
@@ -288,6 +290,83 @@ def run_cmd(
     typer.secho(f"results: {ctx.run_dir / 'results.json'}", fg=typer.colors.GREEN)
     if report:
         _write_report(ctx.run_dir, None, ("md", "json"), _redactor(scope, env))
+
+
+def _ask_config_review():  # noqa: ANN202
+    """Put the section 7 questions to the person at the terminal. Enter leaves a question unanswered."""
+    from datetime import date
+
+    from seccheck.models.config_review import DONT_KNOW, QUESTIONS, Answer, ConfigAnswers
+
+    typer.secho("Config review: 7 questions about things a test from outside can't see.", bold=True)
+    typer.echo("Pick a number, or press Enter to leave one unanswered. Don't type passwords or keys.")
+    answers: dict[str, Answer | None] = {}
+    for q in QUESTIONS.values():
+        typer.secho(f"\n{q.id} {q.title}: {q.ask}", bold=True)
+        choices = [*((k, o.label) for k, o in q.options.items()), (DONT_KNOW, "Don't know")]
+        for n, (_, label) in enumerate(choices, 1):
+            typer.echo(f"  {n}. {label}")
+        while True:
+            got = typer.prompt("Answer", default="", show_default=False).strip()
+            if not got:
+                break
+            if got.isdigit() and 1 <= int(got) <= len(choices):
+                note = typer.prompt("Note (optional)", default="", show_default=False).strip()[:500]
+                answers[q.id] = Answer(answer=choices[int(got) - 1][0], note=note)
+                break
+            typer.echo(f"Type a number from 1 to {len(choices)}, or just Enter.")
+    if not answers:
+        return None
+    return ConfigAnswers(answered_by=typer.prompt("\nYour name and role").strip() or "not given",
+                         answered_on=date.today(), answers=answers)  # fmt: skip
+
+
+def _config_review(scope: Scope, answers_file: Path | None, *, can_ask: bool):  # noqa: ANN202
+    """The run's config review: from the answers file, else from the terminal, else not assessed."""
+    from seccheck.models.config_review import ConfigAnswersError, build_review, load_answers
+
+    mode = scope.config_review
+    if mode == "skip":
+        if answers_file is not None:
+            typer.secho("  config_review is 'skip' in scope.yaml: the answers file is ignored", fg=typer.colors.YELLOW)
+        return build_review(mode)
+    try:
+        if answers_file is not None:
+            return build_review(mode, load_answers(answers_file))
+        answers = None
+        if can_ask and typer.confirm("Answer the 7 config review questions now?", default=False):
+            answers = _ask_config_review()
+        if answers is None:
+            typer.secho("  config review: not answered; the report will say so", fg=typer.colors.YELLOW)
+        return build_review(mode, answers)
+    except ConfigAnswersError as e:
+        typer.secho(str(e), fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from None
+
+
+@app.command("config-review")
+def config_review_cmd(
+    out: Path = typer.Argument(Path("config-answers.yaml"), help="Answers file to write"),
+    blank: bool = typer.Option(False, "--template", help="Write a blank file to send to the owner instead of asking"),
+) -> None:
+    """Ask the owner about backups, logging, password storage etc. (PLAN.md section 7). Sends nothing."""
+    from datetime import date
+
+    from seccheck.models.config_review import save_answers, template
+
+    if out.exists():
+        typer.secho(f"{out} already exists; choose another name", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1)
+    if blank:
+        out.write_text(template(date.today()), encoding="utf-8")
+    else:
+        answers = _ask_config_review()
+        if answers is None:
+            typer.echo("No answers given; nothing written.")
+            return
+        save_answers(out, answers)
+    typer.secho(f"written: {out}", fg=typer.colors.GREEN)
+    typer.echo(f"  use it with: seccheck run <scope.yaml> --config-answers {out}")
 
 
 def _redactor(scope: Scope | None, env: dict[str, str]):

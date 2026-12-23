@@ -179,6 +179,21 @@ class TestInbox(_Strict):
         return _http_url(v)
 
 
+class Chatbot(_Strict):
+    """Where the site's chatbot is, if recon can't tell (C10). Everything but ``url`` is optional."""
+
+    url: str = Field(description="URL the chat widget posts messages to.")
+    message_field: NonEmptyStr | None = None
+    reply_field: NonEmptyStr | None = None
+    format: Literal["json", "form"] = "json"
+    extra_fields: dict[str, str] = Field(default_factory=dict, description="Other fields the widget sends. No secrets.")
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str) -> str:
+        return _http_url(v)
+
+
 class Limits(_Strict):
     """R5: enforced by the HTTP layer."""
 
@@ -231,6 +246,7 @@ class Scope(_Strict):
     config_review: Literal["ask", "skip", "via_access"] = "ask"
     callback: Callback | None = None
     test_inbox: TestInbox | None = None
+    chatbot: Chatbot | None = None
 
     @field_validator("target")
     @classmethod
@@ -276,6 +292,8 @@ class Scope(_Strict):
         host = urlsplit(self.target).hostname
         if host not in self.allowed_hosts:
             raise ValueError(f"target host {host!r} is not in allowed_hosts")
+        if self.chatbot and urlsplit(self.chatbot.url).hostname not in self.allowed_hosts:
+            raise ValueError("chatbot.url: its host is not in allowed_hosts")
 
         if self.payments and self.payments.mode == "live":
             if self.environment is Environment.STAGING:

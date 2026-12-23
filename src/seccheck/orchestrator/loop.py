@@ -44,6 +44,7 @@ from seccheck.checks.base import (
 )
 from seccheck.evidence import EvidenceStore, Redactor
 from seccheck.models.checks import CATALOG
+from seccheck.models.config_review import ConfigReview, build_review
 from seccheck.models.findings import CheckOutcome, Finding, OutcomeStatus, VerificationStatus
 from seccheck.models.run import AuditHeadRef, PurchaseRow, ReconSummary, RunResult, SkippedAction
 from seccheck.orchestrator.advisor import Advisor, PriorityAdvisor, accept_order, default_order, plan_view
@@ -76,6 +77,7 @@ class Orchestrator:
         advisor_timeout_s: float = 60.0,
         chain_rules: tuple[ChainRule, ...] = RULES,
         transport: httpx.AsyncBaseTransport | None = None,
+        config_review: ConfigReview | None = None,
     ):
         self.ctx = ctx
         self.registry = registry or ModuleRegistry()
@@ -86,6 +88,7 @@ class Orchestrator:
         self.advisor_timeout_s = advisor_timeout_s
         self.chain_rules = chain_rules
         self._transport = transport  # tests only: a mock behind the guarded transport
+        self.config_review = config_review or build_review(ctx.scope.config_review)
         self._findings: list[Finding] = []
         self._outcomes: dict[str, CheckOutcome] = {}
         self._notes: list[str] = []
@@ -329,13 +332,15 @@ class Orchestrator:
             outcomes=[self._outcomes[c] for c in CATALOG],
             findings=self._findings, skipped_actions=skips, notes=self._notes, requests_sent=ctx.budget.used,
             purchases=[PurchaseRow(**r) for r in self.ledger.rows()] if self.ledger else [],
+            config_review=self.config_review,
             audit_head=AuditHeadRef(event_id=head.event_id, hash=head.hash) if head else None,
         )  # fmt: skip
 
 
 async def run_orchestrator(ctx: SafetyContext, sitemap: SiteMap | None = None, **kw: object) -> RunResult:
     """Run the whole loop for this context's run; ``kw`` goes to ``Orchestrator`` or, if unknown there, to recon."""
-    own = {"registry", "env", "approver", "advisor", "check_timeout_s", "advisor_timeout_s", "chain_rules", "transport"}
+    own = {"registry", "env", "approver", "advisor", "check_timeout_s", "advisor_timeout_s", "chain_rules", "transport",
+           "config_review"}  # fmt: skip
     orch = Orchestrator(ctx, **{k: v for k, v in kw.items() if k in own})  # type: ignore[arg-type]
     recon_kw = {k: v for k, v in kw.items() if k not in own}
     if "transport" in kw and sitemap is None:

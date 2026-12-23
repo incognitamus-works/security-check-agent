@@ -10,7 +10,8 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from seccheck.models.findings import OutcomeStatus, VerificationStatus
+from seccheck.models.config_review import ConfigReview, Rating
+from seccheck.models.findings import FindingSource, OutcomeStatus, VerificationStatus
 from seccheck.report.build import SEVERITY_ORDER, Report, ReportFinding
 
 # Enough to stop emphasis, code, links/images (no "["), raw HTML (no "<") and table cells (no "|").
@@ -106,6 +107,41 @@ def _finding(f: ReportFinding, out: list[str], *, brief: bool = False) -> None:
         out.append("")
 
 
+def _config_review(cr: ConfigReview | None, out: list[str]) -> None:
+    out.append("## Config review (owner-reported)")
+    out.append("")
+    missing = cr.by_rating(Rating.NOT_ASSESSED) if cr else []
+    if cr is None or len(missing) == len(cr.items):
+        why = "It was turned off for this run." if cr and cr.mode == "skip" else "Nobody answered the questions."
+        out.append(f"**Not assessed.** {why} Password storage, backups, logging, alerts, secrets, updates and the "
+                   "incident plan can't be judged from outside, so this report says nothing about them, good or bad.")  # fmt: skip
+        out.append("")
+        return
+    who = f"Answered by {_t(cr.answered_by)} on {cr.answered_on}. "
+    out.append(who + "These are the owner's own answers, not test results: the agent did not check them.")
+    out.append("")
+    out.append("| | Question | Result | Answer | Source |")
+    out.append("|---|---|---|---|---|")
+    for i in cr.items:
+        result = {Rating.GOOD: "good", Rating.UNKNOWN: "unknown", Rating.NOT_ASSESSED: "not assessed"}.get(i.rating)
+        result = result or f"**gap** ({i.severity.value if i.severity else '-'})"
+        answer = _t(i.answer) + (f". {_t(i.note)}" if i.note else "")
+        source = "-"
+        if i.rating is not Rating.NOT_ASSESSED:
+            seen = i.source is FindingSource.VERIFIED_VIA_ACCESS
+            source = f"verified via access: {_t(i.looked_at)}" if seen else "owner-reported"
+        out.append(f"| {i.id} | {_t(i.title)} | {result} | {answer or '-'} | {source} |")
+    out.append("")
+    todo = [i for i in cr.items if i.recommendation]
+    if todo:
+        out.append("**What to do.**")
+        out.append("")
+        for i in todo:
+            first = "Find out first. " if i.rating is Rating.UNKNOWN else ""
+            out.append(f"- **{i.id} {_t(i.title)}:** {first}{_t(i.recommendation)}")
+        out.append("")
+
+
 def render_markdown(r: Report) -> str:
     out: list[str] = []
     out.append(f"# Security check report: {_t(r.target)}")
@@ -167,6 +203,8 @@ def render_markdown(r: Report) -> str:
         out.append("")
         for f in r.not_reproduced:
             _finding(f, out, brief=True)
+
+    _config_review(r.config_review, out)
 
     # -- skipped actions
     out.append("## Actions not taken to avoid harm")

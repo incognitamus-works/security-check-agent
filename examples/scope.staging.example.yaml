@@ -18,3 +18,5 @@ checks: { enable: [C1, C2, C3, C4, C7], disable: [C6.5] }
 on_doubtful: ask                 # ask | skip | pre_approved
 pre_approved_checks: []
 config_review: ask               # ask | skip | via_access
+# Only if recon can't find the site's AI chatbot by itself:
+# chatbot: { url: "https://staging.example.com/api/chat", message_field: message, reply_field: reply }

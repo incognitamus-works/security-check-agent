@@ -8,6 +8,8 @@ and one admin (PLAN.md C3).
 * **DVWA**: the database is created through ``setup.php``; DVWA ships with
   fixed users, so two of them plus ``admin`` are used.
 
+* **Lab chatbot**: its two built-in users.
+
 Credentials go only into ``lab/.env.lab`` (git-ignored), never into scope files
 or output. A re-run reuses the passwords already in that file.
 
@@ -33,6 +35,7 @@ JUICE_URL = "http://127.0.0.1:3000"
 DVWA_URL = "http://127.0.0.1:4280"
 CALLBACK_URL = "http://127.0.0.1:8099"
 MAILPIT_URL = "http://127.0.0.1:8025"
+CHATBOT_URL = "http://127.0.0.1:4290"
 
 JUICE_ADMIN = ("admin@juice-sh.op", "admin123")  # built into Juice Shop
 DVWA_ACCOUNTS = {  # built into DVWA
@@ -189,6 +192,15 @@ async def setup_dvwa(base: str = DVWA_URL, transport: Transport = None) -> dict[
     return out
 
 
+def setup_chatbot() -> dict[str, str]:
+    from seccheck.lab.chatbot import USERS
+
+    out: dict[str, str] = {}
+    for n, (user, password) in enumerate(USERS.items(), 1):
+        out[f"SC_BOT_USER{n}"], out[f"SC_BOT_PASS{n}"] = user, password
+    return out
+
+
 @dataclass
 class LabStatus:
     name: str
@@ -196,7 +208,8 @@ class LabStatus:
     up: bool
 
 
-SERVICES = {"Juice Shop": JUICE_URL, "DVWA": DVWA_URL, "callback server": CALLBACK_URL + "/health", "Mailpit": MAILPIT_URL}
+SERVICES = {"Juice Shop": JUICE_URL, "DVWA": DVWA_URL, "callback server": CALLBACK_URL + "/health", "Mailpit": MAILPIT_URL,
+            "lab chatbot": CHATBOT_URL + "/health"}  # fmt: skip
 
 
 async def status(transport: Transport = None) -> list[LabStatus]:
@@ -210,6 +223,7 @@ async def setup_all(env_path: str | Path, transport: Transport = None, timeout: 
     existing = load_env_file(env_path)
     await asyncio.gather(wait_until_up(JUICE_URL, timeout=timeout, transport=transport),
                          wait_until_up(DVWA_URL, timeout=timeout, transport=transport))  # fmt: skip
-    values = {**existing, **await setup_juice_shop(existing, transport=transport), **await setup_dvwa(transport=transport)}
+    values = {**existing, **await setup_juice_shop(existing, transport=transport), **await setup_dvwa(transport=transport),
+              **setup_chatbot()}  # fmt: skip
     write_env_file(env_path, values)
     return values

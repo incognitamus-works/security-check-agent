@@ -1,0 +1,16 @@
+# Lab scope: the weak support chatbot on this machine (lab/docker-compose.yml).
+#   seccheck validate lab/scope.chatbot.yaml --env-file lab/.env.lab
+target: http://127.0.0.1:4290
+environment: staging
+authorization:
+  owner: "Lab: deliberately vulnerable app on this machine"
+  reference: "lab/docker-compose.yml (lab chatbot, local only)"
+  valid_until: 2027-12-31
+allowed_hosts: [127.0.0.1]
+excluded_paths: [/logout]
+test_accounts:
+  - { role: user, username_env: SC_BOT_USER1, password_env: SC_BOT_PASS1 }
+  - { role: user, username_env: SC_BOT_USER2, password_env: SC_BOT_PASS2 }
+limits: { rps: 20, max_requests: 20000, max_runtime_min: 120 }
+on_doubtful: ask
+config_review: ask
