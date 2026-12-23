@@ -93,6 +93,28 @@ def test_c5_6_flags_served_active_upload(ctx_factory):
     assert out[0].severity.value == "high" and {"file_upload", "xss"} <= set(out[0].tags)
 
 
+def test_c5_6_sends_the_button_and_reads_a_plain_text_path(ctx_factory):
+    """DVWA-style: ignores an upload without its button, and answers "../files/x.html uploaded!" in plain text."""
+    store: dict[str, str] = {}
+
+    def site(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/up":
+            return httpx.Response(200, text="""<form action="/upload" method="post"><input type="hidden" name="MAX"
+                value="9"><input type="file" name="uploaded"><input type="submit" name="Upload" value="Upload"></form>""")
+        if request.url.path == "/upload":
+            text = request.content.decode("latin1")
+            if 'name="Upload"' not in text or 'name="MAX"' not in text:
+                return httpx.Response(200, text="nothing sent")
+            name = re.search(r'filename="([^"]+)"', text)[1]
+            store["/files/" + name] = re.search(r"sc[0-9a-f]{10}", text)[0]
+            return httpx.Response(200, text=f"<pre>../files/{name} uploaded!</pre>")
+        found = store.get(request.url.path)
+        return httpx.Response(200, text=found, headers={"content-type": "text/html"}) if found else httpx.Response(404)
+
+    out, _, _, _ = drive(ctx_factory, site, upload_map(), "C5.6")
+    assert len(out) == 1 and "served as active content" in out[0].title
+
+
 def test_c5_6_flags_accepted_dangerous_type(ctx_factory):
     out, _, rc, _ = drive(ctx_factory, upload_site(mode="accept"), upload_map(), "C5.6")
     assert len(out) == 1 and "accepts script-capable file types" in out[0].title

@@ -22,6 +22,7 @@ services:
     image: ghcr.io/digininja/dvwa:latest
     environment:
       DB_SERVER: dvwa-db
+      DEFAULT_SECURITY_LEVEL: low   # the image defaults to "impossible", which has no vulnerabilities to find
     depends_on: [dvwa-db]
     ports: ["127.0.0.1:4280:80"]
     restart: unless-stopped
