@@ -20,7 +20,8 @@ on **127.0.0.1 only**.
 
 `lab up` writes the test accounts (2 users + 1 admin per target) to
 `lab/.env.lab`, which is git-ignored. Juice Shop users are registered with random
-passwords; DVWA's are its built-in accounts (gordonb, pablo, admin). Re-running
+passwords; DVWA's are its built-in accounts (gordonb, pablo, admin). DVWA runs at security level "low"; the image's own
+default, "impossible", has nothing to find. Re-running
 reuses the existing passwords.
 
 Scope files: [`scope.juiceshop.yaml`](scope.juiceshop.yaml), [`scope.dvwa.yaml`](scope.dvwa.yaml).

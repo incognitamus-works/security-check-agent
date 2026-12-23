@@ -51,7 +51,9 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 
 from seccheck.checks._common import fetch, origin
+from seccheck.checks.auth_session import credentials, identity_headers, isolated_jar, login_isolated
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
+from seccheck.checks.live_form import form_extras
 from seccheck.models.findings import Finding, Severity
 from seccheck.models.scope import Environment
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
@@ -122,14 +124,24 @@ class InputAbuseModule(CheckModule):
                 continue
             field = next((fld.name for fld in f.fields if fld.type == "file" and fld.name), None)
             if field:
-                return f.action, field
+                return f, field
         return None
 
     async def _file_upload(self, rc: RunContext) -> list[FindingDraft]:
+        """The upload test, as the user test account if recon could log in with it."""
+        users = credentials(rc, "user") if rc.sitemap.logged_in and self._upload_form(rc) else []
+        if not users:
+            return await self._try_upload(rc, {})
+        with isolated_jar(rc):
+            session = await login_isolated(rc, users[0], "C5.6")
+            return await self._try_upload(rc, identity_headers(rc, session if session.authenticated else None))
+
+    async def _try_upload(self, rc: RunContext, headers: dict[str, str]) -> list[FindingDraft]:
         sink = self._upload_form(rc)
         if sink is None:
             raise NotApplicableError("recon found no file-upload form to test")
-        url, field = sink
+        form, field = sink
+        url = form.action
         token = "sc" + secrets.token_hex(5)
         files = [
             (f"seccheck-{token}.html", f"<!--{token}--><html><body>{token}</body></html>".encode(), "text/html"),
@@ -145,14 +157,16 @@ class InputAbuseModule(CheckModule):
         )  # fmt: skip
         if not await rc.gate.authorize(intent):
             return []
+        # The hidden fields and button a browser would send with the file; many servers ignore the upload without them.
+        extras, _ = await form_extras(rc, "C5.6", form, headers=headers)
         accepted: list[str] = []
         for name, content, ctype in files:
-            resp = await self._post_file(rc, "C5.6", url, field, name, content, ctype)
+            resp = await self._post_file(rc, "C5.6", url, field, name, content, ctype, extras, headers)
             if resp is None or resp.status_code >= 400:
                 continue
             accepted.append(name)
             ev_up = rc.evidence.record_http(resp, check_id="C5.6", label=f"upload {name}")
-            served = await self._served_active(rc, resp, name, token)
+            served = await self._served_active(rc, resp, name, token, headers)
             if served is not None:
                 served_url, served_ct = served
                 return [self._upload_served_finding(url, name, served_url, served_ct, (ev_up,))]
@@ -164,14 +178,14 @@ class InputAbuseModule(CheckModule):
         return []
 
     async def _served_active(
-        self, rc: RunContext, resp: httpx.Response, name: str, token: str
+        self, rc: RunContext, resp: httpx.Response, name: str, token: str, headers: dict[str, str]
     ) -> tuple[str, str] | None:
         """If the upload response reveals where the file is served, fetch it; return (url, ctype) if it is
         served with an active content-type and still carries the marker."""
         served_url = self._find_served_url(resp, name, origin(rc.scope.target))
         if served_url is None:
             return None
-        got = await fetch(rc, "C5.6", served_url)
+        got = await fetch(rc, "C5.6", served_url, headers=headers)
         if got is None or got.status_code >= 400 or token not in got.text:
             return None
         ctype = got.headers.get("content-type", "").split(";")[0].strip().lower()
@@ -184,6 +198,9 @@ class InputAbuseModule(CheckModule):
             return m.group(0)
         if (m := re.search(r'["\'(]((?:/[^\s"\'<>)]*)?' + re.escape(name) + r')["\')]', text)) is not None:
             return urljoin(base + "/", m.group(1))
+        # A path in plain text ("../../uploads/x.html uploaded!"), relative to the page that said so.
+        if (m := re.search(r"[\w./~%-]*/" + re.escape(name), text)) is not None:
+            return urljoin(str(resp.url), m.group(0))
         return None
 
     def _upload_served_finding(self, url, name, served_url, ctype, ev) -> FindingDraft:  # noqa: ANN001
@@ -215,9 +232,9 @@ class InputAbuseModule(CheckModule):
             tags=("file_upload",),
         )  # fmt: skip
 
-    async def _post_file(self, rc, check_id, url, field, name, content, ctype):  # noqa: ANN001
+    async def _post_file(self, rc, check_id, url, field, name, content, ctype, extras, headers):  # noqa: ANN001
         try:
-            return await rc.http.request("POST", url, files={field: (name, content, ctype)},
+            return await rc.http.request("POST", url, files={field: (name, content, ctype)}, data=extras, headers=headers,
                                          follow_redirects=False, extensions=tag(check_id))  # fmt: skip
         except (OutOfScopeError, httpx.HTTPError):
             return None

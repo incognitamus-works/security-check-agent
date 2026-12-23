@@ -4,7 +4,8 @@ Each check is run against a weak site that must produce the finding and a
 hardened one that must stay quiet, plus safety assertions: only GET requests go
 out (no gate permit needed, nothing is written), the SQLi probe sends only a
 quote (no UNION/boolean/time payload), and the XSS probe sends an inert marker.
-A ``@pytest.mark.lab`` test checks Juice Shop's tokenless search endpoint.
+``@pytest.mark.lab`` tests check Juice Shop's tokenless search endpoint, and DVWA against its
+list of known issues.
 """
 
 from __future__ import annotations
@@ -24,15 +25,16 @@ from seccheck.checks.injection import (
     _EVAL_PRODUCT,
     InjectionModule,
     injectable_targets,
+    post_form_targets,
 )
-from seccheck.recon.sitemap import Endpoint, Form, FormField, SiteMap
-from seccheck.safety import HarmGate, NoApprover
+from seccheck.recon.sitemap import Endpoint, Form, FormField, Page, SiteMap
+from seccheck.safety import ApprovalAnswer, CallbackApprover, HarmGate, NoApprover
 from seccheck.safety.net import make_http_client
 from tests.conftest import make_scope
 from tests.test_orchestrator import run, site_map
 
 
-def drive(ctx_factory, site, sm, check):
+def drive(ctx_factory, site, sm, check, *, approver=None, env=None, scope_kw=None):
     seen: list[httpx.Request] = []
 
     def wrapped(request: httpx.Request) -> httpx.Response:
@@ -40,10 +42,10 @@ def drive(ctx_factory, site, sm, check):
         return site(request)
 
     async def go():
-        ctx = ctx_factory(make_scope())
+        ctx = ctx_factory(make_scope(**(scope_kw or {})))
         async with make_http_client(ctx, inner=httpx.MockTransport(wrapped)) as client:
-            rc = SimpleNamespace(scope=ctx.scope, env={}, sitemap=sm, http=client,
-                                 gate=HarmGate(ctx, NoApprover()),
+            rc = SimpleNamespace(scope=ctx.scope, env=env or {}, sitemap=sm, http=client,
+                                 gate=HarmGate(ctx, approver or NoApprover()),
                                  evidence=SimpleNamespace(record_http=lambda *a, **k: "ev"), scratch={},
                                  notes={}, note=lambda cid, t: rc.notes.setdefault(cid, []).append(t))  # fmt: skip
             return await InjectionModule().run(check, rc), ctx, rc, seen
@@ -83,7 +85,8 @@ def test_c5_1_flags_sql_error(ctx_factory):
     assert len(out) == 1 and out[0].title.startswith("Database error from a quote")
     assert out[0].severity.value == "critical" and {"sqli", "param:q"} <= set(out[0].tags)
     assert all(r.method == "GET" for r in seen), "C5.1 probes with GET only; nothing is written"
-    assert all("'" in r.url.params.get("q", "") or r.url.params.get("q") is None for r in seen if "q" in r.url.params)
+    # Besides the quote probes: one harmless value, to see that the error isn't always on the page.
+    assert {v for r in seen if "'" not in (v := r.url.params.get("q", "1"))} <= {"1", "apple"}
 
 
 def test_c5_1_quiet_when_errors_are_handled(ctx_factory):
@@ -234,6 +237,132 @@ def test_sql_error_signatures_cover_common_engines():
         assert SQL_ERRORS.search(text), text
 
 
+# -- forms as a browser sends them, linked pages, POST forms, logged-in probing ------------------
+
+SHOP = "https://shop.test"
+
+
+def tool_site(form: str, answer):
+    """A page at /tool/ showing ``form``; ``answer(params)`` replies once the form's button is sent."""
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent = httpx.QueryParams(request.content.decode()) if request.method == "POST" else request.url.params
+        text = answer(sent) if "Submit" in sent else form
+        return httpx.Response(200, text=text, headers={"content-type": "text/html"})
+
+    return handle
+
+
+def tool_map(method: str, *fields: tuple[str, str]) -> SiteMap:
+    sm = site_map(SHOP, Feature.FORMS)
+    sm.forms.append(Form(page=SHOP + "/tool/", action=SHOP + "/tool/", method=method,
+                         fields=[FormField(name=n, type=t) for n, t in fields]))  # fmt: skip
+    return sm
+
+
+def test_get_form_is_sent_with_its_button_and_hidden_fields(ctx_factory):
+    form = """<form action="#" method="GET"><input name="id"><input type="hidden" name="lang" value="en">
+              <input type="submit" name="Submit" value="Submit"></form>"""
+    site = tool_site(form, lambda p: "You have an error in your SQL syntax" if "'" in p["id"] and p["lang"] == "en" else "ok")
+    out, _, _, seen = drive(ctx_factory, site, tool_map("GET", ("id", "text"), ("lang", "hidden")), "C5.1")
+    assert len(out) == 1 and "param:id" in out[0].tags
+    assert "Submit" in out[0].reproduction[0] and "en" not in out[0].reproduction[0].split("fields:")[1]
+    assert all(r.method == "GET" for r in seen)
+
+
+@pytest.mark.parametrize("button", ['name="Change" value="Change"', 'name="go" value="Save settings"', 'name="btnUpdate"'])
+def test_get_form_that_changes_something_is_never_submitted(ctx_factory, button):
+    form = f'<form method="GET"><input name="nick"><input type="submit" {button}></form>'
+    out, _, rc, seen = drive(ctx_factory, tool_site(form, lambda p: ""), tool_map("GET", ("nick", "text")), "C5.1")
+    assert out == [] and [r.url.raw_path for r in seen] == [b"/tool/"]
+    assert any("left out the form" in n for n in rc.notes["C5.1"])
+
+
+def test_get_form_with_a_password_is_not_a_target():
+    """DVWA's CSRF page changes the password over GET. Its endpoint copy must not be probed either."""
+    sm = tool_map("GET", ("password_new", "password"), ("password_conf", "password"), ("hint", "text"))
+    sm.endpoints.append(Endpoint(method="GET", path="/tool", host="shop.test",
+                                 query_params=["password_new", "password_conf", "hint"]))  # fmt: skip
+    assert injectable_targets(SimpleNamespace(scope=make_scope(), sitemap=sm)) == []
+
+
+def test_pages_linked_with_a_query_are_targets(ctx_factory):
+    sm = site_map(SHOP, Feature.FORMS)
+    for q in ("view?page=a.php", "view?page=b.php", "cart?remove=1", "plain"):
+        sm.pages.append(Page(url=f"{SHOP}/{q}", status=200))
+    sm.pages.append(Page(url="https://elsewhere.test/x?id=1", status=200))
+    targets = injectable_targets(SimpleNamespace(scope=make_scope(), sitemap=sm))
+    assert [(t.url, t.params, t.source) for t in targets] == [(SHOP + "/view?page=a.php", ("page",), "page")]
+
+    def site(request):
+        hit = "etc/passwd" in request.url.params.get("page", "")
+        return httpx.Response(200, text="root:x:0:0:root:/root:/bin/bash" if hit else "hello")
+
+    out, _, _, _ = drive(ctx_factory, site, sm, "C5.5")
+    assert len(out) == 1 and "param:page" in out[0].tags
+
+
+@pytest.mark.parametrize("check, text", [("C5.1", "Help: 'You have an error in your SQL syntax' means ..."),
+                                         ("C5.5", "Example passwd line: root:x:0:0:root:/root:/bin/sh")])  # fmt: skip
+def test_text_that_is_always_on_the_page_is_not_a_finding(ctx_factory, check, text):
+    out, _, _, _ = drive(ctx_factory, lambda r: httpx.Response(200, text=text), search_map(), check)
+    assert out == []
+
+
+PING_FORM = '<form action="#" method="post"><input name="ip"><input type="submit" name="Submit" value="Submit"></form>'
+
+
+def ping_site():
+    return tool_site(PING_FORM, lambda p: _EVAL_PRODUCT if p["ip"] == CMD_PAYLOADS[0] else "ping: bad address")
+
+
+def test_c5_3_post_form_goes_through_the_gate(ctx_factory):
+    approver = CallbackApprover(lambda r: ApprovalAnswer(True, "tester"))
+    out, _, _, seen = drive(ctx_factory, ping_site(), tool_map("POST", ("ip", "text")), "C5.3", approver=approver)
+    assert len(out) == 1 and {"command_injection", "param:ip", "method:POST"} <= set(out[0].tags)
+    assert out[0].reproduction[0].startswith("POST ")
+    assert len(approver.asked) == 1 and approver.asked[0].intent.repeat == len(SSTI_PAYLOADS) + len(CMD_PAYLOADS)
+
+
+def test_c5_3_post_form_is_not_sent_without_approval(ctx_factory):
+    out, _, _, seen = drive(ctx_factory, ping_site(), tool_map("POST", ("ip", "text")), "C5.3")
+    assert out == [] and all(r.method == "GET" for r in seen)
+
+
+def test_c5_3_post_form_is_never_sent_on_production(ctx_factory):
+    approver = CallbackApprover(lambda r: ApprovalAnswer(True, "tester"))
+    _, _, _, seen = drive(ctx_factory, ping_site(), tool_map("POST", ("ip", "text")), "C5.3", approver=approver,
+                          scope_kw={"environment": "production"})  # fmt: skip
+    assert approver.asked == [] and all(r.method == "GET" for r in seen)
+
+
+@pytest.mark.parametrize("check", ["C5.1", "C5.2", "C5.5"])
+def test_other_checks_do_not_use_post_forms(ctx_factory, check):
+    with pytest.raises(NotApplicableError):
+        drive(ctx_factory, ping_site(), tool_map("POST", ("ip", "text")), check)
+
+
+@pytest.mark.parametrize("name, kind", [("comment", "text"), ("mail", "email"), ("pw", "password"), ("doc", "file")])
+def test_post_forms_that_publish_log_in_or_upload_are_left_out(name, kind):
+    sm = tool_map("POST", ("ip", "text"), (name, kind))
+    assert post_form_targets(SimpleNamespace(scope=make_scope(), sitemap=sm)) == []
+
+
+def test_probes_run_logged_in_when_recon_could_log_in(ctx_factory):
+    def site(request):
+        if request.method == "POST":
+            return httpx.Response(200, json={"token": "tok-1"})
+        if request.headers.get("authorization") != "Bearer tok-1":
+            return httpx.Response(401)
+        return sql_shop(vulnerable=True)(request)
+
+    sm = search_map()
+    account = {"role": "user", "username_env": "U1", "password_env": "P1"}
+    kw = dict(env={"U1": "a@shop.test", "P1": "pw-123456"}, scope_kw={"test_accounts": [account]})
+    assert drive(ctx_factory, site, sm, "C5.1", **kw)[0] == []  # recon never logged in: stay logged out
+    sm.logged_in = True
+    assert len(drive(ctx_factory, site, sm, "C5.1", **kw)[0]) == 1
+
+
 # -- against the running lab ------------------------------------------------------------------
 
 
@@ -267,3 +396,46 @@ def test_juice_shop_search_injection(ctx_factory):
     # Every request the module sent was a GET (nothing written, no gate permit needed).
     reqs = ctx.audit.events(ctx.run_id, kind="request")
     assert reqs and all(e["method"] == "GET" for e in reqs), [e["method"] for e in reqs]
+
+
+@pytest.mark.lab
+def test_dvwa_known_issues(ctx_factory):
+    """B14's "done when": results on DVWA (level "low") match its known issues.
+
+    Known and left out on purpose: blind SQL injection (needs boolean or time-based payloads), stored
+    XSS (would show to real users), DOM XSS (never reaches the server) and the brute-force page's SQL
+    injection (a GET form with a password field).
+    """
+    from seccheck.checks.base import ModuleRegistry
+    from seccheck.checks.input_abuse import InputAbuseModule
+    from seccheck.lab.setup import load_env_file
+    from seccheck.models.scope import load_scope
+    from seccheck.orchestrator import run_orchestrator
+    from seccheck.recon.crawler import ReconLimits
+    from tests.test_orchestrator import LAB, _lab_up
+
+    if not _lab_up():
+        pytest.skip("lab not running (seccheck lab up)")
+    # Only the ping form and the upload are approved; anything else doubtful is declined.
+    approver = CallbackApprover(lambda r: ApprovalAnswer(r.intent.check_id in ("C5.3", "C5.6"), "lab test"))
+    ctx = ctx_factory(load_scope(LAB / "scope.dvwa.yaml"), resolver=None)
+    res = run(run_orchestrator(ctx, registry=ModuleRegistry([InjectionModule(), InputAbuseModule()]),
+                               env=load_env_file(LAB / ".env.lab"), approver=approver, browser=False,
+                               limits=ReconLimits(max_pages=60)))  # fmt: skip
+    assert res.recon.logged_in
+    found = {(f.check_id, httpx.URL(f.url).path.rstrip("/").rsplit("/", 1)[-1], f.status.value)
+             for f in res.findings if f.check_id.startswith("C5.")}  # fmt: skip
+    assert found == {
+        ("C5.1", "sqli", "confirmed"),
+        ("C5.2", "xss_r", "confirmed"),
+        ("C5.3", "exec", "confirmed"),
+        ("C5.5", "fi", "confirmed"),
+        ("C5.6", "upload", "confirmed"),
+    }, [(f.check_id, f.title, f.status) for f in res.findings]
+    sent = ctx.audit.events(ctx.run_id, kind="request")
+    posted = {(e["check_id"], httpx.URL(e["target"]).path) for e in sent if e["method"] == "POST"}
+    assert {p for p in posted if p[1] != "/login.php"} == {
+        ("C5.3", "/vulnerabilities/exec/"), ("C5.3", "/vulnerabilities/csp/"), ("C5.6", "/vulnerabilities/upload/"),
+    }  # fmt: skip
+    # The change-password form was never submitted: the account still logs in with its old password.
+    assert not [e["target"] for e in sent if "/csrf" in e["target"] and "?" in e["target"]]
