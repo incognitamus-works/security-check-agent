@@ -249,6 +249,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B15 | **C10** chatbot module + **§7** config questionnaire | Tested against a small chatbot built for the lab | Done: `ChatbotModule` covers C10.1–C10.7, `seccheck config-review` covers K1–K7. The lab bot is scripted, so the checks have not yet met a real language model (see below) |
 | B16 | **Reporter v2:** HTML, severity scoring, `seccheck retest` | A re-test after a fix shows the finding as fixed | Done: `report.html`, `report/score.py`, `seccheck retest` (`orchestrator/retest.py`). Shown on a small shop that gets fixed and on the lab chatbot, weak then hardened; an unfixed DVWA shows nothing as fixed |
 | B17 | **Benchmark:** found vs missed on Juice Shop/DVWA, false-positive rate | Scorecard tracked across versions | Done: `seccheck benchmark` (`lab/benchmark.py`), answer keys and [scorecard](lab/benchmark/SCORECARD.md) in `lab/benchmark/` |
+| B17c | **Remaining checks:** the 16 catalog checks that had no step. Part 1: C2.7, C2.8, C2.9, C2.12, C2.14, C3.5. Part 2: C4.8, C4.9, C4.10, C4.12, C4.13, C4.14, C4.15. Part 3: C1.6, C1.7, C7.7 | Each check has a module tested against a weak and a hardened mock site, and against the lab where a lab target has the feature | In progress |
 | B18 | Later: C9 platform modules, scheduled runs, PDF reports, a hosted multi-run dashboard (the B19 console covers a single local run) | — | |
 | B19 | **UI (local web console) — the last step, once the backend is complete and functional:** a start page to load a scope and launch a run, a live run view with the checks grouped into sections (by category) showing each section's progress and pass / finding counts as modules finish, and the final report in-page | The backend is feature-complete, and a run can be started, watched section by section, and its report read, end to end in the browser against a lab target | |
 
@@ -256,7 +257,13 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - Order: the logged-in crawl first, because several checks need pages and ids that only appear after login. Then account and access checks (C2.4, C2.5, C2.11, C2.13, C3.3, C3.6, C7.2), then money checks (C4.1, C4.4, C4.5, C4.6, C4.7, C4.11).
 - C4.4 needs the separate, capped burst allowance (from B1), now built as `safety/burst.py`. Any check that pays goes through `SpendLedger` (B13). C3.3 and C4.6 stay staging-only.
 - C2.4 needs a lab target that sends email, because neither Juice Shop nor DVWA does (from B4).
-- Still not assigned to a step (medium/low priority): C1.6, C1.7, C2.7, C2.8, C2.9, C2.12, C2.14, C3.5, C4.8, C4.9, C4.10, C4.12, C4.13, C4.14, C4.15, C7.7.
+- The 16 checks that had no step (C1.6, C1.7, C2.7, C2.8, C2.9, C2.12, C2.14, C3.5, C4.8, C4.9, C4.10, C4.12, C4.13, C4.14, C4.15, C7.7) are now B17c.
+
+**Scope of B17c (remaining checks):** B18 waits until B17c is done, because B19 needs a feature-complete backend.
+- Part 1, accounts and access: these apply to most sites, so they come first.
+- Part 2, money: staging first. Anything that pays goes through `SpendLedger` (B13). C4.10 and C4.12 stay staging-only.
+- Part 3, recon and cache: C1.6 and C1.7 need a scope setting that allows read-only lookups outside the scope (see B8 below).
+- The paused fixes under B17a are not part of this step.
 
 **Decided in B13a (logged-in crawl):** after the logged-out crawl, recon signs in once as the first *user* test account (never the admin one) and crawls again with its own page limit (`recon/login.py`; `--no-login` turns it off).
 - **Browser mode** fills in the site's own login form. Only a POST that carries both the typed username and password is put to the do-no-harm gate, once; any other write is still refused by the proxy. A form that would put the password in the URL is aborted.
