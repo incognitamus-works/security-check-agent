@@ -47,6 +47,7 @@ class ApprovalRequest:
     classification: Classification
     environment: str
     target: str  # redacted URL
+    gate_event_id: int = 0  # the audit event of this one question
 
 
 @dataclass(frozen=True)
@@ -70,7 +71,7 @@ class NoApprover:
 
 
 class CallbackApprover:
-    """Wraps a function; used by tests and by a future UI."""
+    """Wraps a function; used by tests."""
 
     def __init__(self, fn: Callable[[ApprovalRequest], Awaitable[ApprovalAnswer | None] | ApprovalAnswer | None]):
         self._fn = fn
@@ -198,7 +199,7 @@ class HarmGate:
             return self._skip(intent, c, gate_id, target, "skipped_doubtful",
                               f"{intent.check_id} is not in pre_approved_checks and the run is unattended.")  # fmt: skip
 
-        req = ApprovalRequest(ctx.run_id, intent, c, ctx.scope.environment.value, target)
+        req = ApprovalRequest(ctx.run_id, intent, c, ctx.scope.environment.value, target, gate_id)
         ctx.audit.event(ctx.run_id, "approval_requested", **where, ref_id=gate_id)
         async with self._ask_lock:
             try:

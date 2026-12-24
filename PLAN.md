@@ -251,7 +251,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B17 | **Benchmark:** found vs missed on Juice Shop/DVWA, false-positive rate | Scorecard tracked across versions | Done: `seccheck benchmark` (`lab/benchmark.py`), answer keys and [scorecard](lab/benchmark/SCORECARD.md) in `lab/benchmark/` |
 | B17c | **Remaining checks:** the 16 catalog checks that had no step. Part 1: C2.7, C2.8, C2.9, C2.12, C2.14, C3.5. Part 2: C4.8, C4.9, C4.10, C4.12, C4.13, C4.14, C4.15. Part 3: C1.6, C1.7, C7.7 | Each check has a module tested against a weak and a hardened mock site, and against the lab where a lab target has the feature | In progress |
 | B18 | Later: C9 platform modules, scheduled runs, PDF reports, ~~a hosted multi-run dashboard~~ (moved into B19, local only) | Scheduled runs say what changed, a report comes out as PDF, C9 checks are tested on mock sites | In progress: scheduled runs and PDF reports done; C9 not built |
-| B19 | **Local web console with the multi-run dashboard — the last step:** start a run, watch it by category, answer approvals, read the report, and compare runs across sites. In four parts (see "Planned for B19") | A run can be started, watched section by section, and its report read, end to end in the browser against a lab target | In progress: part 1 of 4 done |
+| B19 | **Local web console with the multi-run dashboard — the last step:** start a run, watch it by category, answer approvals, read the report, and compare runs across sites. In four parts (see "Planned for B19") | A run can be started, watched section by section, and its report read, end to end in the browser against a lab target | Done: browser and command-line runs gave the same findings on Juice Shop and DVWA |
 
 **Scope of B13a (catch-up):** where a carried-forward note below names an earlier step for one of these items, B13a replaces it. It is numbered B13a so that references to B14–B18 stay valid.
 - Order: the logged-in crawl first, because several checks need pages and ids that only appear after login. Then account and access checks (C2.4, C2.5, C2.11, C2.13, C3.3, C3.6, C7.2), then money checks (C4.1, C4.4, C4.5, C4.6, C4.7, C4.11).
@@ -456,7 +456,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - **Still open:** C7.2 flags DVWA's `weak_id` form. From outside, a form without fields that only sets a cookie looks the same as one that deletes something, so there is no safe rule. C10 finds Juice Shop's chatbot but not the value its `action` field needs (`chatbot.extra_fields` in `scope.yaml` is for that). C3.6 rarely has a document to test: few logins return an invoice or order id, and recon stores `/invoices/1001` as `/invoices/{id}` with the address as an example, which C3.6 does not read. Using those examples would find more, but a page behind the login can also link to other people's documents, so it needs a way to tell whose they are.
 - **C3.6** (fixed after B17a) had C3.1's fault: it filled every id of the account into document addresses. Both checks now share one rule (`_own_paths`). A concrete address recon saw is used only if it is on the target's own host and first appeared after login; one that visitors also see is public or somebody else's. That is a strong hint, not proof, so the finding says the account *gets* the document, not that it owns it.
 
-**Planned for B19 (local web console), written 2026-12-24; part 1 built the same day, parts 2 to 4 not:** `seccheck console` serves a small web app on this machine only. It is a view and control surface over the same engine the CLI drives, and it includes the multi-run dashboard that was listed under B18, so client findings never leave the machine. It is still the last step, but it doesn't wait for the open checks (B17c part 1, C9): a check that isn't built is shown as "not built", never as passed.
+**Planned for B19 (local web console), written 2026-12-24; built and accepted on the lab the same day:** `seccheck console` serves a small web app on this machine only. It is a view and control surface over the same engine the CLI drives, and it includes the multi-run dashboard that was listed under B18, so client findings never leave the machine. It is still the last step, but it doesn't wait for the open checks (B17c part 1, C9): a check that isn't built is shown as "not built", never as passed.
 
 *Screens*
 - **Dashboard (home):** one row per site, from the run folders: last run, open findings by severity, new and gone since the run before, whether it stopped early, and when the owner's permission ends. A site opens its run history. Runs started by the CLI or a schedule appear too. A folder that can't be read is listed as unreadable, not hidden. A run without an end in its audit log is shown as "running or interrupted".
@@ -493,9 +493,35 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 
 *Built in part 1:* `runner.py` (start code shared with the CLI), `console/` (server, run history, pages) and `seccheck console`. The site page lists the open findings and every run of a site. Notes for the next parts:
 - The dashboard row is about the last full run. Retests and later runs without results are mentioned under it, because a retest covers only some checks.
-- "Running or interrupted" can't be told apart from the files alone. Part 2 can, for runs the console started itself.
+- "Running or interrupted" can't be told apart from the files alone. For runs the console started itself it says "running now".
 - The referrer policy must stay `same-origin`: with `no-referrer`, browsers send `Origin: null` on our own forms and every button is refused.
 - `seccheck recon` still has its own start code in `cli.py`; the console doesn't start recon alone.
+
+*Built in part 2:* `console/runs.py` (one run at a time in its own thread, and the approver), `console/live.py` (progress from the audit log), `console/run_pages.py`, `console/live.js`. Tried on a mock shop and the lab (part 4), not yet on a real site.
+- Engine additions: `check_end` says when a check could not judge everything, and `plan` lists the checks that won't run and why. Older logs lack both, and the page says so.
+- Allow needs a tick as well as a click, so a click meant for one question can't allow the next one that takes its place.
+- The start form carries a digest of the scope file. If the file changed since the page was opened, nothing starts.
+- Credentials come from `--env-file` or the environment, for all scopes in the folder. Reusing a site map (`--sitemap`) and answers marked "verified" stay with the CLI.
+- The per-site lock covers console and scheduled runs. A plain `seccheck run` doesn't take it.
+- A run started elsewhere can be watched but not stopped or answered from the console.
+
+*Built in part 3:* `console/reports.py`, and the report, PDF and retest pages. Reports checked on copies of two lab runs, retests only on a mock shop.
+- The report is served with its own policy (`sandbox`, no scripts, no forms) as well as in a sandboxed frame, so opening it without the frame is just as locked.
+- A run without a saved `report.html` gets one made for the page and not saved. It is scrubbed with the credentials of every scope file about that site, expired ones included.
+- The PDF is written into the run folder, as `seccheck report` does, and reused while it is newer than the results.
+- A retest needs a scope file about the same site, read again at the start: an ended permission or another site's scope is refused.
+- A retest explores the way the earlier run did; the CLI's `--browser/--no-browser` choice isn't offered.
+
+*Acceptance (part 4), 2026-12-24:* each site was run once from the command line and once from the browser, with the same doubtful actions allowed (in advance on the command line, by hand in the browser).
+
+| Site | Findings, command line / browser | Difference in findings or check outcomes | Actions allowed |
+|---|---|---|---|
+| Juice Shop | 30 / 30 | none | 8 / 8 |
+| DVWA | 23 / 23 | none | 9 / 9 |
+
+- Starting, allowing and stopping work by keyboard alone. All pages fit phone width, and light and dark both read well.
+- Found and fixed: a question with redacted text got new placeholders on every update, which cleared the tick every two seconds (seen on DVWA, whose password is a common word). Each run now keeps one redactor.
+- Found and fixed: a second console signed the first one out, because cookies ignore the port. The cookie name now holds the port.
 
 *Left out:* access from other machines, user accounts, notifications, editing `scope.yaml`, and pausing a run (the kill switch can only stop).
 

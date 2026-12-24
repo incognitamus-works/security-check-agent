@@ -11,6 +11,7 @@ import re
 import sqlite3
 import threading
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
@@ -22,12 +23,13 @@ from seccheck.models.run import RunResult
 from seccheck.models.scope import ScopeError, load_scope
 from seccheck.orchestrator.schedule import CHANGES, changes_since, load_run
 
-_RUN_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
+RUN_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
 
 
 class State(StrEnum):
     FINISHED = "finished"
     STOPPED = "stopped early"
+    RUNNING = "running now"  # started from this console
     UNFINISHED = "running or interrupted"
     NO_RESULTS = "ended without results"  # `seccheck recon`, or a run that failed before the checks
     UNREADABLE = "can't be read"
@@ -66,6 +68,12 @@ class Run:
         order = list(Severity)
         found = [f for f in self.result.findings if f.status is not VerificationStatus.NOT_REPRODUCED] if self.result else []
         return sorted(found, key=lambda f: order.index(f.severity))
+
+    @property
+    def can_retest(self) -> bool:
+        """It has open findings, or is a retest that could not judge some of the earlier ones."""
+        rt = self.result.retest if self.result else None
+        return bool(self.open or (rt and rt.by_status(RetestStatus.NOT_RETESTED)))
 
     @property
     def counts(self) -> Counter[Severity]:
@@ -145,7 +153,8 @@ def _stamp(folder: Path) -> tuple[int, ...]:
 class History:
     """Reads the folders again on every request, but parses a finished run only once."""
 
-    def __init__(self, runs_dir: Path, scopes_dir: Path):
+    def __init__(self, runs_dir: Path, scopes_dir: Path, running: Callable[[], str] = lambda: ""):
+        self._running = running  # the id of the run this console has going, if any
         self.runs_dir = runs_dir
         self.scopes_dir = scopes_dir
         self._runs: dict[str, tuple[tuple[int, ...], Run]] = {}
@@ -159,13 +168,16 @@ class History:
                 return []
             out = []
             for d in sorted((p for p in self.runs_dir.iterdir() if p.is_dir()), key=lambda p: p.name, reverse=True):
-                if not (_RUN_ID.match(d.name) or (d / "results.json").exists() or (d / "audit.sqlite").exists()):
+                if not (RUN_ID.match(d.name) or (d / "results.json").exists() or (d / "audit.sqlite").exists()):
                     continue
                 stamp = _stamp(d)
                 known = self._runs.get(d.name)
                 if known is None or known[0] != stamp or known[1].result is None:
                     self._runs[d.name] = known = (stamp, _read(d))
-                out.append(known[1])
+                run = known[1]
+                if run.state is State.UNFINISHED and run.id == self._running():
+                    run.state = State.RUNNING
+                out.append(run)
             return out
 
     def sites(self) -> tuple[list[Site], list[Run]]:

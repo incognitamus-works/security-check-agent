@@ -33,7 +33,7 @@ from datetime import UTC, datetime
 
 import httpx
 
-from seccheck.checks.applicability import CheckPlan, plan_checks
+from seccheck.checks.applicability import NOT_IN_RETEST, CheckPlan, plan_checks
 from seccheck.checks.base import (
     ORCHESTRATOR_CHECKS,
     CheckModule,
@@ -161,10 +161,11 @@ class Orchestrator:
         if self.only is not None:
             for cid in [c for c in plan.to_run if c not in self.only]:
                 plan.to_run.remove(cid)
-                plan.outcomes[cid] = CheckOutcome(check_id=cid, status=OutcomeStatus.DISABLED, reason="not part of this retest")
+                plan.outcomes[cid] = CheckOutcome(check_id=cid, status=OutcomeStatus.DISABLED, reason=NOT_IN_RETEST)
         self._outcomes.update(plan.outcomes)
         ctx.audit.event(ctx.run_id, "plan", tool=TOOL, detail={
             "to_run": plan.to_run, **{s.value: len(plan.by_status(s)) for s in OutcomeStatus if s is not OutcomeStatus.RAN},
+            "not_run": {cid: {"status": o.status.value, "reason": o.reason} for cid, o in plan.outcomes.items()},
         })  # fmt: skip
         return plan
 
@@ -229,14 +230,12 @@ class Orchestrator:
         notes = "; ".join(self._redact(n) for n in rc.notes.get(cid, []))
         if skips and not allowed and not findings:
             reason = " | ".join(s.as_reason() for s in skips)
-            self._outcome(cid, OutcomeStatus.SKIPPED, reason + (f" | {notes}" if notes else ""))
+            self._outcome(cid, OutcomeStatus.SKIPPED, reason + (f" | {notes}" if notes else ""), None, cid in rc.unjudged)
         elif skips:
             reason = f"ran, but {len(skips)} action(s) were not sent: " + " | ".join(s.as_reason() for s in skips)
-            self._outcome(cid, OutcomeStatus.RAN, reason + (f" | {notes}" if notes else ""), ids)
+            self._outcome(cid, OutcomeStatus.RAN, reason + (f" | {notes}" if notes else ""), ids, cid in rc.unjudged)
         else:
-            self._outcome(cid, OutcomeStatus.RAN, notes or None, ids)
-        if cid in rc.unjudged:
-            self._outcomes[cid].incomplete = True
+            self._outcome(cid, OutcomeStatus.RAN, notes or None, ids, cid in rc.unjudged)
 
     def _drafts(self, module: CheckModule, drafts: object) -> list[FindingDraft]:
         if not isinstance(drafts, list) or not all(isinstance(d, FindingDraft) for d in drafts):
@@ -308,10 +307,13 @@ class Orchestrator:
 
     # -- results --------------------------------------------------------------------------
 
-    def _outcome(self, cid: str, status: OutcomeStatus, reason: str | None, finding_ids: list[str] | None = None) -> None:
-        self._outcomes[cid] = CheckOutcome(check_id=cid, status=status, reason=reason, finding_ids=finding_ids or [])
+    def _outcome(self, cid: str, status: OutcomeStatus, reason: str | None, finding_ids: list[str] | None = None,
+                 incomplete: bool = False) -> None:  # fmt: skip
+        self._outcomes[cid] = CheckOutcome(check_id=cid, status=status, reason=reason, finding_ids=finding_ids or [],
+                                           incomplete=incomplete)  # fmt: skip
         self.ctx.audit.event(self.ctx.run_id, "check_end", tool=TOOL, check_id=cid,
-                             detail={"status": status.value, "reason": reason, "findings": finding_ids or []})  # fmt: skip
+                             detail={"status": status.value, "reason": reason, "findings": finding_ids or [],
+                                     "incomplete": incomplete})  # fmt: skip
 
     def _redact(self, text: str) -> str:
         return Redactor.for_scope(self.ctx.scope, self.env).text(text)[:500]

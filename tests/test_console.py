@@ -14,7 +14,7 @@ import pytest
 
 from seccheck.console import pages
 from seccheck.console.history import History, State, site_id
-from seccheck.console.server import COOKIE, serve
+from seccheck.console.server import serve
 from seccheck.models.findings import Severity
 from seccheck.models.run import RunResult
 from tests.test_schedule import job  # noqa: F401  (fixture)
@@ -40,6 +40,7 @@ class Running:
         assert self._up.wait(10)
         self.host = self.link.split("/")[2]
         self.port = int(self.host.rsplit(":", 1)[1])
+        self.cookie_name = f"seccheck_console_{self.port}"
         self.cookie = ""
         return self
 
@@ -55,13 +56,13 @@ class Running:
         h = {"Host": host or self.host, **(headers or {})}
         cookie = self.cookie if cookie is None else cookie
         if cookie:
-            h["Cookie"] = f"{COOKIE}={cookie}"
+            h["Cookie"] = f"{self.cookie_name}={cookie}"
         with httpx.Client(trust_env=False) as c:
             return c.request(method, f"http://127.0.0.1:{self.port}{path}", headers=h, data=data)
 
     def sign_in(self):
         r = self.ask(self.link.split(self.host)[1])
-        self.cookie = r.cookies[COOKIE]
+        self.cookie = r.cookies[self.cookie_name]
         return r
 
     def token(self):
@@ -107,7 +108,7 @@ def test_the_link_works_once(console):
 def test_every_page_needs_the_cookie(console, path):
     console.sign_in()
     for bad in ("", "wrong"):
-        r = console.ask(path, headers={"Cookie": f"{COOKIE}={bad}"}, cookie="")
+        r = console.ask(path, headers={"Cookie": f"{console.cookie_name}={bad}"}, cookie="")
         assert r.status_code == 403 and "Not signed in" in r.text
 
 

@@ -188,6 +188,10 @@ DEFAULT_PRECONDITIONS: dict[str, Precondition] = {
 }
 
 
+NOT_BUILT = "no check module installed for it yet"
+NOT_IN_RETEST = "not part of this retest"
+
+
 @dataclass
 class CheckPlan:
     to_run: list[str] = field(default_factory=list)
@@ -250,7 +254,7 @@ def plan_checks(
         elif reason := pre.get(cid, NONE).unmet(facts, users, admins):
             out(cid, OutcomeStatus.NOT_APPLICABLE, reason)
         elif cid not in installed:
-            out(cid, OutcomeStatus.NOT_APPLICABLE, "no check module installed for it yet")
+            out(cid, OutcomeStatus.NOT_APPLICABLE, NOT_BUILT)
         else:
             plan.to_run.append(cid)
     return plan

@@ -327,10 +327,15 @@ def scheduled_cmd(
 @app.command("console")
 def console_cmd(
     runs_dir: Path = typer.Option(Path("runs"), help="The run folders to show"),
-    scopes_dir: Path = typer.Option(Path("scopes"), "--scopes", help="Folder with scope files (*.yaml), to show when each permission ends"),
+    scopes_dir: Path = typer.Option(Path("scopes"), "--scopes", help="Folder with scope files (*.yaml): what the console can start, and when each permission ends"),
+    env_file: Path | None = typer.Option(None, help="KEY=VALUE file with test-account credentials for these scopes, e.g. lab/.env.lab"),
 ) -> None:
-    """Open the web console on this machine: a dashboard of all sites and runs. Only this machine can reach it."""
+    """Open the web console on this machine: all sites and runs, start a run and watch it. Only this machine can reach it."""
     from seccheck.console.server import serve
+
+    if env_file is not None and not env_file.exists():
+        typer.secho(f"env file not found: {env_file}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1)
 
     def ready(link: str) -> None:
         typer.secho("The console is running. Open this link (it works once):", bold=True)
@@ -338,7 +343,7 @@ def console_cmd(
         typer.echo("To close it, press Ctrl+C here or use the button in the page.")
 
     try:
-        asyncio.run(serve(runs_dir, scopes_dir, ready))
+        asyncio.run(serve(runs_dir, scopes_dir, ready, env_file=env_file, say=typer.echo))
     except KeyboardInterrupt:
         pass
     typer.echo("Console closed.")

@@ -6,7 +6,7 @@ import html
 from collections import Counter
 from datetime import date, datetime
 
-from seccheck.console.history import Changes, Run, Site, State
+from seccheck.console.history import RUN_ID, Changes, Run, Site, State
 from seccheck.evidence.redact import Redactor
 from seccheck.models.findings import Finding, Severity, VerificationStatus
 from seccheck.models.retest import RetestStatus
@@ -40,6 +40,24 @@ td small { display:block; color:var(--dim); font-size:.87rem; }
 .critical, .high { font-weight:600; }
 .warn { color:var(--high); font-weight:600; }
 td small.warn { color:var(--high); }
+.box { border:1px solid var(--line); border-radius:8px; padding:.9rem 1.1rem; margin:1rem 0; }
+.box > :first-child { margin-top:0; } .box > :last-child { margin-bottom:0; }
+.alert, .ask { border-color:var(--high); border-width:2px; }
+.stage { font-size:1.1rem; }
+.facts { display:grid; grid-template-columns:minmax(9rem, max-content) 1fr; gap:.3rem 1.25rem; margin:.5rem 0 1rem; }
+.facts dt { color:var(--dim); } .facts dd { margin:0; overflow-wrap:anywhere; min-width:0; }
+form { margin:.6rem 0; } header form { margin:0; }
+label { display:block; } label.tick { display:flex; gap:.6rem; align-items:baseline; margin:.6rem 0; }
+label small { display:block; color:var(--dim); }
+input:not([type=checkbox]), select { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--dim); border-radius:6px;
+  padding:.35rem .5rem; width:100%; max-width:30rem; margin:.2rem 0 .5rem; }
+input[type=number] { max-width:8rem; display:block; }
+input:focus-visible, select:focus-visible, summary:focus-visible { outline:2px solid var(--link); outline-offset:2px; }
+details { margin:1rem 0; } summary { cursor:pointer; font-weight:600; }
+iframe { display:block; width:100%; height:80vh; min-height:24rem; border:1px solid var(--line); border-radius:8px; background:var(--bg); }
+.row { display:flex; flex-wrap:wrap; gap:.6rem 1.25rem; align-items:center; margin:.6rem 0 1rem; } .row form { margin:0; }
+button.main { background:var(--link); border-color:var(--link); color:var(--bg); font-weight:600; }
+button.stop { border-color:var(--critical); color:var(--critical); font-weight:600; }
 @media (max-width:44rem) {
   thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
   table, tbody, tr, td { display:block; }
@@ -47,6 +65,7 @@ td small.warn { color:var(--high); }
   td { border:0; padding:.15rem 0; }
   td[data-h]::before { content:attr(data-h) ": "; color:var(--dim); }
   td.name { font-size:1.02rem; min-width:0; }
+  .facts { grid-template-columns:1fr; gap:0; } .facts dd { margin-bottom:.5rem; }
 }
 """
 
@@ -61,12 +80,12 @@ def site_text(s: str) -> str:
     return e(_redactor.text(s))
 
 
-def page(title: str, body: str, form_token: str | None = None) -> str:
+def page(title: str, body: str, form_token: str | None = None, *, script: bool = False) -> str:
     close = (f'<form method="post" action="/quit"><input type="hidden" name="token" value="{e(form_token)}">'
              "<button>Close console</button></form>") if form_token else ""  # fmt: skip
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{e(title)}</title>'
             '<meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/style.css">'
-            f'</head><body><header><a href="/">SecurityCheck</a>{close}</header><main>{body}</main></body></html>')  # fmt: skip
+            f'{"<script src=/live.js defer></script>" if script else ""}</head><body><header><a href="/">SecurityCheck</a>{close}</header><main>{body}</main></body></html>')  # fmt: skip
 
 
 def message(title: str, text: str) -> str:
@@ -108,25 +127,40 @@ def _table(head: list[str], rows: list[list[str]]) -> str:
     return f'<div class="wrap"><table><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
+def _run_state(r: Run) -> str:
+    text = e(r.state.value)
+    return f'<a href="/run/{e(r.id)}">{text}</a>' if RUN_ID.match(r.id) and r.state is not State.UNREADABLE else text
+
+
+def _links(r: Run) -> str:
+    """What can be done with a run that has results."""
+    if r.result is None or not RUN_ID.match(r.id):
+        return ""
+    retest = f' <a href="/run/{e(r.id)}/retest">Retest its findings</a>' if r.can_retest else ""
+    return f'<a href="/run/{e(r.id)}/report">Report</a>{retest}'
+
+
 def _later(site: Site) -> str:
     """Newer runs that the row doesn't show: they must not go unnoticed."""
-    bad = [r for r in site.later if r.result is None]
+    bad = [r for r in site.later if r.result is None and r.state is not State.RUNNING]
     retests = sum(r.is_retest for r in site.later)
     out = f'<small class="warn">{len(bad)} later run(s) without results</small>' if bad and site.last else ""
     return out + (f"<small>{retests} retest(s) since</small>" if retests else "")
 
 
-def dashboard(sites: list[tuple[Site, Changes | None]], lost: list[Run], runs_dir: str, today: date, form_token: str) -> str:
-    out = ["<h1>Sites</h1>"]
+def dashboard(sites: list[tuple[Site, Changes | None]], lost: list[Run], runs_dir: str, today: date, form_token: str,
+              active: str = "") -> str:  # fmt: skip
+    out = ["<h1>Sites</h1>", f'<p class="box">A run is going. <a href="/run/{e(active)}">Watch it</a></p>' if active
+           else '<p><a href="/start">Start a run</a></p>']  # fmt: skip
     if not sites and not lost:
-        out.append(f"<p>No runs yet in <code>{e(runs_dir)}</code>. Start one with <code>seccheck run scope.yaml</code>, "
-                   "then reload this page.</p>")  # fmt: skip
+        out.append(f"<p>No runs yet in <code>{e(runs_dir)}</code>. Start one here, or with "
+                   "<code>seccheck run scope.yaml</code>.</p>")  # fmt: skip
     rows = []
     for s, c in sites:
         r = s.last
         name = f'<a href="/site/{e(s.id)}">{site_text(s.target)}</a><small>{e((r or s.runs[0]).environment)}</small>'
         if r is None:
-            rows.append([name, f"{_when(s.runs[0].started)}<small>{e(s.runs[0].state.value)}</small>",
+            rows.append([name, f"{_when(s.runs[0].started)}<small>{_run_state(s.runs[0])}</small>",
                          '<span class="dim">no full run finished</span>', _changes(None),
                          _permission(s.permission_ends, today)])  # fmt: skip
             continue
@@ -156,6 +190,8 @@ def site(s: Site, changes: dict[str, Changes | None], today: date, form_token: s
     last = s.last
     if last:
         c = changes.get(last.id)
+        if links := _links(last):
+            out.append(f'<p class="row">Last full run: {links}</p>')
         for head, items in (("New since the run before", c.new if c else ()), ("Gone since the run before", c.gone if c else ())):
             if items:
                 out.append(f"<h2>{head}</h2>" + _table(["Finding", "Severity", "Check", "Status"], _finding_rows(list(items))))
@@ -163,11 +199,13 @@ def site(s: Site, changes: dict[str, Changes | None], today: date, form_token: s
         out.append(_table(["Finding", "Severity", "Check", "Status"], _finding_rows(last.open)) if last.open else "<p>None.</p>")
     rows = []
     for r in s.runs:
-        state = e(r.state.value) if r.state is State.FINISHED else f'<span class="warn">{e(r.state.value)}</span>'
+        state = _run_state(r) if r.state in (State.FINISHED, State.RUNNING) else f'<span class="warn">{_run_state(r)}</span>'
         if r.problem:
             state += f"<small>{e(r.problem)}</small>"
         if r.result and r.result.stopped:
             state += f"<small>{site_text(r.result.stopped)}</small>"
+        if RUN_ID.match(r.id) and r.result:
+            state += f'<small><a href="/run/{e(r.id)}/report">Report</a></small>'
         if r.result and r.result.retest:
             t = r.result.retest
             kind = "retest"

@@ -35,7 +35,7 @@ class AlreadyRunningError(Exception):
 
 @contextmanager
 def one_at_a_time(runs_dir: Path, target: str) -> Iterator[None]:
-    """Refuse to start while another scheduled run of the same site is going. The system drops the lock if we crash."""
+    """Refuse to start while another scheduled or console run of the same site is going. The system drops the lock if we crash."""
     runs_dir.mkdir(parents=True, exist_ok=True)
     name = hashlib.sha256(target.rstrip("/").encode()).hexdigest()[:12]
     with open(runs_dir / f".scheduled-{name}.lock", "a+b") as f:
@@ -50,7 +50,7 @@ def one_at_a_time(runs_dir: Path, target: str) -> Iterator[None]:
 
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            raise AlreadyRunningError(f"another scheduled run of {target} is still going") from None
+            raise AlreadyRunningError(f"another run of {target} is still going") from None
         try:
             yield
         finally:
