@@ -1,4 +1,4 @@
-"""seccheck command line: `validate`, `checks`, `lab` (the local test lab, B4), `evidence` (B5), `recon` (B6), `run` (B7), `tools` (B8), `report` (B9), `config-review` (B15), `retest` (B16) and `benchmark` (B17)."""
+"""seccheck command line: `validate`, `checks`, `lab` (the local test lab, B4), `evidence` (B5), `recon` (B6), `run` (B7), `tools` (B8), `report` (B9), `config-review` (B15), `retest` (B16), `benchmark` (B17), `scheduled` and `schedule` (B18) and `console` (B19)."""
 
 from __future__ import annotations
 
@@ -141,28 +141,21 @@ def lab_down(volumes: bool = typer.Option(False, "--volumes", help="Also delete 
     _compose("down", *(["--volumes"] if volumes else []))
 
 
+def _cannot_start(e) -> typer.Exit:  # noqa: ANN001
+    typer.secho(e.headline, fg=typer.colors.RED, err=True)
+    for msg in e.details:
+        typer.echo(f"  error: {msg}", err=True)
+    return typer.Exit(1)
+
+
 def _scope_for_run(scope_file: Path, env_file: Path | None) -> tuple[Scope, dict[str, str]]:
     """Load the scope and credentials, or exit: the agent refuses to run on a scope with errors (R1)."""
-    from seccheck.lab.setup import load_env_file
+    from seccheck.runner import StartError, scope_for_run
 
     try:
-        scope = load_scope(scope_file)
-    except ScopeError as e:
-        typer.secho(f"INVALID  {scope_file}", fg=typer.colors.RED, err=True)
-        for msg in e.messages:
-            typer.echo(f"  error: {msg}", err=True)
-        raise typer.Exit(1) from None
-    if env_file is not None and not env_file.exists():
-        typer.secho(f"env file not found: {env_file}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(1)
-    env = {**os.environ, **(load_env_file(env_file) if env_file else {})}
-    problems = scope_problems(scope, env=env)
-    if problems.errors:
-        typer.secho(f"refusing to run: {scope_file} has errors (seccheck validate)", fg=typer.colors.RED, err=True)
-        for msg in problems.errors:
-            typer.echo(f"  error: {msg}", err=True)
-        raise typer.Exit(1)
-    return scope, env
+        return scope_for_run(scope_file, env_file)
+    except StartError as e:
+        raise _cannot_start(e) from None
 
 
 @app.command()
@@ -227,25 +220,24 @@ def run_cmd(
     runs_dir: Path = typer.Option(Path("runs"), help="Where run folders are created"),
 ) -> None:
     """Full run: recon, plan, run the installed check modules, verify, chain; writes runs/<id>/results.json and the report."""
-    from seccheck.checks.base import ModuleRegistry, installed_modules
+    _full_run(scope_file, env_file, sitemap, browser, max_pages, login, prompt, nuclei, report, config_answers, runs_dir)
+
+
+def _full_run(
+    scope_file: Path, env_file: Path | None, sitemap: Path | None, browser: bool, max_pages: int, login: bool, prompt: bool,
+    nuclei: bool, report: bool, config_answers: Path | None, runs_dir: Path,
+) -> Path:  # fmt: skip
+    """The body of `run`, also used by `scheduled`. Returns the run folder."""
     from seccheck.models.findings import OutcomeStatus
-    from seccheck.orchestrator import SiteMapMismatchError, run_orchestrator
-    from seccheck.recon import ReconLimits, SiteMap
+    from seccheck.runner import StartError, check_registry, full_run, load_site_map
     from seccheck.safety import ConsoleApprover, NoApprover, SafetyContext
 
     scope, env = _scope_for_run(scope_file, env_file)
-    sm = None
-    if sitemap is not None:
-        try:
-            sm = SiteMap.load(sitemap)
-        except (OSError, ValueError) as e:
-            typer.secho(f"cannot read site map {sitemap}: {e}", fg=typer.colors.RED, err=True)
-            raise typer.Exit(1) from None
-
-    from seccheck.checks.nuclei import NucleiModule
-
-    modules = [NucleiModule(use_nuclei=False) if isinstance(m, NucleiModule) and not nuclei else m for m in installed_modules()]
-    registry = ModuleRegistry(modules)
+    try:
+        sm = load_site_map(sitemap) if sitemap is not None else None
+    except StartError as e:
+        raise _cannot_start(e) from None
+    registry = check_registry(nuclei=nuclei)
     interactive = prompt and scope.on_doubtful == "ask" and sys.stdin.isatty()
     approver = ConsoleApprover() if interactive else NoApprover()
     review = _config_review(scope, config_answers, can_ask=prompt and sys.stdin.isatty())
@@ -257,15 +249,10 @@ def run_cmd(
     if scope.on_doubtful == "ask" and not interactive:
         typer.secho("  doubtful actions will be skipped: nobody is at the terminal to approve them", fg=typer.colors.YELLOW)
     try:
-        result = asyncio.run(run_orchestrator(
-            ctx, sm, registry=registry, env=env, approver=approver, config_review=review,
-            **({} if sm else {"browser": browser, "limits": ReconLimits(max_pages=max_pages), "login": login}),
-        ))  # fmt: skip
-    except SiteMapMismatchError as e:
-        typer.secho(str(e), fg=typer.colors.RED, err=True)
-        raise typer.Exit(1) from None
-    finally:
-        ctx.close()
+        result = full_run(ctx, registry=registry, env=env, approver=approver, review=review, sitemap=sm,
+                          browser=browser, max_pages=max_pages, login=login)  # fmt: skip
+    except StartError as e:
+        raise _cannot_start(e) from None
 
     r = result.recon
     typer.echo(f"recon ({r.mode}): pages {r.pages}, endpoints {r.endpoints} ({r.api_endpoints} API); "
@@ -293,6 +280,105 @@ def run_cmd(
     typer.secho(f"results: {ctx.run_dir / 'results.json'}", fg=typer.colors.GREEN)
     if report:
         _write_report(ctx.run_dir, None, None, _redactor(scope, env))
+    return ctx.run_dir
+
+
+@app.command("scheduled")
+def scheduled_cmd(
+    scope_file: Path = typer.Argument(..., help="Path to scope.yaml"),
+    env_file: Path | None = typer.Option(None, help="KEY=VALUE file with test-account credentials"),
+    sitemap: Path | None = typer.Option(None, help="Reuse a saved site map instead of crawling"),
+    browser: bool = typer.Option(True, "--browser/--no-browser", help="Recon in headless Chromium (needed for single-page apps)"),
+    max_pages: int = typer.Option(60, help="Recon stops after this many pages (the logged-in crawl gets the same number again)"),
+    nuclei: bool = typer.Option(True, "--nuclei/--no-nuclei", help="Run nuclei (Docker) for C1.2"),
+    config_answers: Path | None = typer.Option(None, help="Owner's config review answers (see `seccheck config-review`)"),
+    runs_dir: Path = typer.Option(Path("runs"), help="Where run folders are created, and where the last scheduled run is looked up"),
+) -> None:
+    """An unattended full run that also writes changes.md: what is new, gone or still there since the last scheduled run.
+
+    Exit code: 0 nothing new, 3 new findings, 1 could not run or stopped early.
+    """
+    from seccheck.models.retest import RetestStatus
+    from seccheck.models.run import RunResult
+    from seccheck.orchestrator.schedule import AlreadyRunningError, changes_text, compare, last_scheduled, one_at_a_time
+
+    scope, env = _scope_for_run(scope_file, env_file)
+    if scope.purchases_active:
+        typer.secho("refusing to run: production purchases are on, and those need someone at the terminal; use `seccheck run`",
+                    fg=typer.colors.RED, err=True)  # fmt: skip
+        raise typer.Exit(1)
+    try:
+        with one_at_a_time(runs_dir, scope.target):
+            run_dir = _full_run(scope_file, env_file, sitemap, browser, max_pages, True, False, nuclei, True, config_answers, runs_dir)
+            changes = compare(run_dir, last_scheduled(runs_dir, scope.target, before=run_dir.name))
+            result = RunResult.load(run_dir / "results.json")
+            text = changes_text(result, changes, _redactor(scope, env))
+            (run_dir / "changes.md").write_text(text, encoding="utf-8")
+    except AlreadyRunningError as e:
+        typer.secho(str(e), fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from None
+    n = {s: len(changes.by_status(s)) for s in RetestStatus}
+    typer.secho(f"since the last scheduled run: {len(changes.new_ids)} new, {n[RetestStatus.FIXED]} gone, "
+                f"{n[RetestStatus.STILL_PRESENT]} still there, {n[RetestStatus.NOT_RETESTED]} not judged", bold=True)  # fmt: skip
+    typer.secho(f"changes: {run_dir / 'changes.md'}", fg=typer.colors.GREEN)
+    raise typer.Exit(3 if changes.new_ids else 1 if result.stopped else 0)
+
+
+@app.command("console")
+def console_cmd(
+    runs_dir: Path = typer.Option(Path("runs"), help="The run folders to show"),
+    scopes_dir: Path = typer.Option(Path("scopes"), "--scopes", help="Folder with scope files (*.yaml): what the console can start, and when each permission ends"),
+    env_file: Path | None = typer.Option(None, help="KEY=VALUE file with test-account credentials for these scopes, e.g. lab/.env.lab"),
+) -> None:
+    """Open the web console on this machine: all sites and runs, start a run and watch it. Only this machine can reach it."""
+    from seccheck.console.server import serve
+
+    if env_file is not None and not env_file.exists():
+        typer.secho(f"env file not found: {env_file}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1)
+
+    def ready(link: str) -> None:
+        typer.secho("The console is running. Open this link (it works once):", bold=True)
+        typer.echo(f"  {link}")
+        typer.echo("To close it, press Ctrl+C here or use the button in the page.")
+
+    try:
+        asyncio.run(serve(runs_dir, scopes_dir, ready, env_file=env_file, say=typer.echo))
+    except KeyboardInterrupt:
+        pass
+    typer.echo("Console closed.")
+
+
+@app.command("schedule")
+def schedule_cmd(
+    scope_file: Path = typer.Argument(..., help="Path to scope.yaml"),
+    env_file: Path | None = typer.Option(None, help="KEY=VALUE file with test-account credentials"),
+    at: str = typer.Option("03:00", help="Time of day, 24-hour HH:MM, in this machine's time zone"),
+    weekly: str | None = typer.Option(None, help="Run once a week on this day, e.g. Monday (default: every day)"),
+    runs_dir: Path = typer.Option(Path("runs"), help="Where run folders are created"),
+) -> None:
+    """Print the command that sets up a scheduled run (Task Scheduler or cron). Changes nothing itself."""
+    import re
+
+    from seccheck.orchestrator.schedule import setup_command
+
+    scope, _ = _scope_for_run(scope_file, env_file)
+    days = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+    day = weekly.strip().capitalize() if weekly else None
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at) or (day and day not in days):
+        typer.secho("--at takes a time such as 03:00, and --weekly a day such as Monday", fg=typer.colors.RED, err=True)
+        raise typer.Exit(2)
+    args = ["-m", "seccheck.cli", "scheduled", str(scope_file.resolve()), "--runs-dir", str(runs_dir.resolve())]
+    if env_file is not None:
+        args += ["--env-file", str(env_file.resolve())]
+    elif scope.test_accounts:
+        typer.secho("a scheduled job doesn't see variables set in this terminal; pass --env-file for the test accounts",
+                    fg=typer.colors.YELLOW, err=True)  # fmt: skip
+    windows = os.name == "nt"
+    typer.echo(f"Authorization ends {scope.authorization.valid_until}; after that the job refuses to run.", err=True)
+    typer.echo("Nothing was set up. Run this yourself in PowerShell:" if windows else "Nothing was set up. Add this line with `crontab -e`:",
+               err=True)  # fmt: skip
+    typer.echo(setup_command(sys.executable, args, Path.cwd(), scope.target, at=at, weekly=day, windows=windows))
 
 
 @app.command("retest")
@@ -307,27 +393,18 @@ def retest_cmd(
     runs_dir: Path = typer.Option(Path("runs"), help="Where run folders are created, and where a run id is looked up"),
 ) -> None:
     """Test an earlier run's findings again after a fix: fixed, still present, or could not be retested. Writes a new run and report."""
-    from seccheck.checks.base import ModuleRegistry, installed_modules
-    from seccheck.checks.nuclei import NucleiModule
     from seccheck.models.retest import RetestStatus
-    from seccheck.orchestrator import RetestError, SiteMapMismatchError, load_previous, run_retest
-    from seccheck.recon import ReconLimits
+    from seccheck.runner import StartError, check_registry, previous_run, retest_run, same_site
     from seccheck.safety import ConsoleApprover, NoApprover, SafetyContext
-
-    def fail(e: Exception) -> typer.Exit:
-        typer.secho(str(e), fg=typer.colors.RED, err=True)
-        return typer.Exit(1)
 
     folder = Path(previous) if Path(previous).is_dir() else runs_dir / previous
     try:
-        prev = load_previous(folder)
-    except RetestError as e:
-        raise fail(e) from None
-    scope, env = _scope_for_run(scope_file, env_file)
-    if prev.result.target.rstrip("/") != scope.target.rstrip("/"):
-        raise fail(ValueError(f"run {prev.result.run_id} tested {prev.result.target}, but {scope_file} is for {scope.target}"))
-    registry = ModuleRegistry([
-        NucleiModule(use_nuclei=False) if isinstance(m, NucleiModule) and not nuclei else m for m in installed_modules()])
+        prev = previous_run(folder)
+        scope, env = _scope_for_run(scope_file, env_file)
+        same_site(prev, scope, scope_file)
+    except StartError as e:
+        raise _cannot_start(e) from None
+    registry = check_registry(nuclei=nuclei)
     interactive = prompt and scope.on_doubtful == "ask" and sys.stdin.isatty()
 
     ctx = SafetyContext.create(scope, runs_dir=runs_dir)
@@ -339,14 +416,10 @@ def retest_cmd(
         typer.secho("  doubtful actions will be skipped, and findings that need them can't be retested: nobody is at the terminal "
                     "to approve them", fg=typer.colors.YELLOW)  # fmt: skip
     try:
-        result = asyncio.run(run_retest(
-            ctx, prev, registry=registry, env=env, approver=ConsoleApprover() if interactive else NoApprover(),
-            browser=browser, limits=ReconLimits(max_pages=max_pages),
-        ))  # fmt: skip
-    except (RetestError, SiteMapMismatchError) as e:
-        raise fail(e) from None
-    finally:
-        ctx.close()
+        result = retest_run(ctx, prev, registry=registry, env=env, approver=ConsoleApprover() if interactive else NoApprover(),
+                            browser=browser, max_pages=max_pages)  # fmt: skip
+    except StartError as e:
+        raise _cannot_start(e) from None
 
     rt = result.retest
     assert rt is not None
@@ -373,7 +446,7 @@ def _ask_config_review():  # noqa: ANN202
 
     from seccheck.models.config_review import DONT_KNOW, QUESTIONS, Answer, ConfigAnswers
 
-    typer.secho("Config review: 7 questions about things a test from outside can't see.", bold=True)
+    typer.secho(f"Config review: {len(QUESTIONS)} questions about things a test from outside can't see.", bold=True)
     typer.echo("Pick a number, or press Enter to leave one unanswered. Don't type passwords or keys.")
     answers: dict[str, Answer | None] = {}
     for q in QUESTIONS.values():
@@ -398,7 +471,7 @@ def _ask_config_review():  # noqa: ANN202
 
 def _config_review(scope: Scope, answers_file: Path | None, *, can_ask: bool):  # noqa: ANN202
     """The run's config review: from the answers file, else from the terminal, else not assessed."""
-    from seccheck.models.config_review import ConfigAnswersError, build_review, load_answers
+    from seccheck.models.config_review import QUESTIONS, ConfigAnswersError, build_review, load_answers
 
     mode = scope.config_review
     if mode == "skip":
@@ -409,7 +482,7 @@ def _config_review(scope: Scope, answers_file: Path | None, *, can_ask: bool):  
         if answers_file is not None:
             return build_review(mode, load_answers(answers_file))
         answers = None
-        if can_ask and typer.confirm("Answer the 7 config review questions now?", default=False):
+        if can_ask and typer.confirm(f"Answer the {len(QUESTIONS)} config review questions now?", default=False):
             answers = _ask_config_review()
         if answers is None:
             typer.secho("  config review: not answered; the report will say so", fg=typer.colors.YELLOW)
@@ -452,11 +525,11 @@ def _redactor(scope: Scope | None, env: dict[str, str]):
 
 def _write_report(run_dir: Path, out_dir: Path | None, formats: tuple[str, ...] | None, redactor) -> bool:
     """Write the report; False if the audit log failed its integrity check (the report says so too)."""
-    from seccheck.report import FORMATS, ReportError, write_report
+    from seccheck.report import FORMATS, PdfError, ReportError, write_report
 
     try:
         rep, paths = write_report(run_dir, out_dir=out_dir, formats=formats or FORMATS, redactor=redactor)
-    except ReportError as e:
+    except (ReportError, PdfError) as e:
         typer.secho(str(e), fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from None
     for p in paths:
@@ -477,18 +550,18 @@ def _write_report(run_dir: Path, out_dir: Path | None, formats: tuple[str, ...] 
 @app.command("report")
 def report_cmd(
     run_dir: Path = typer.Argument(..., help="A run folder with results.json, e.g. runs/20261217-101500-ab12cd"),
-    fmt: str = typer.Option("html,md,json", "--format", help="Comma-separated: html, md, json"),
+    fmt: str = typer.Option("html,md,json", "--format", help="Comma-separated: html, md, json, pdf (pdf needs Chromium)"),
     out: Path | None = typer.Option(None, help="Write the report here instead of into the run folder"),
     scope_file: Path | None = typer.Option(None, "--scope", help="scope.yaml, to also scrub its test-account credentials"),
     env_file: Path | None = typer.Option(None, help="KEY=VALUE file with those credentials, e.g. lab/.env.lab"),
 ) -> None:
-    """Write report.html / report.md / report.json for a finished run. Sends nothing. Exit code 1 if the audit log was tampered with."""
+    """Write report.html / report.md / report.json / report.pdf for a finished run. Sends nothing. Exit code 1 if the audit log was tampered with."""
     from seccheck.lab.setup import load_env_file
-    from seccheck.report import FORMATS
+    from seccheck.report import ALL_FORMATS
 
     formats = tuple(f.strip().lower() for f in fmt.split(",") if f.strip())
-    if not formats or set(formats) - set(FORMATS):
-        typer.secho(f"--format takes a comma-separated list of: {', '.join(FORMATS)}", fg=typer.colors.RED, err=True)
+    if not formats or set(formats) - set(ALL_FORMATS):
+        typer.secho(f"--format takes a comma-separated list of: {', '.join(ALL_FORMATS)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(2)
     scope = None
     env: dict[str, str] = dict(os.environ)

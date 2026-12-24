@@ -244,7 +244,7 @@ def test_write_report_files(ctx_factory, tmp_path):
     _, only = write_report(run_dir, out_dir=tmp_path / "out", formats=("md",))
     assert [p.name for p in only] == ["report.md"]
     with pytest.raises(ValueError, match="unknown report formats"):
-        write_report(run_dir, formats=("pdf",))
+        write_report(run_dir, formats=("docx",))
 
 
 # -- CLI ----------------------------------------------------------------------------------------
@@ -259,7 +259,7 @@ def test_cli_report(ctx_factory):
     assert "report.md" in ok.output and "audit log intact" in ok.output
     assert (run_dir / "report.md").exists() and (run_dir / "report.json").exists()
 
-    bad_fmt = CliRunner().invoke(app, ["report", str(run_dir), "--format", "pdf"])
+    bad_fmt = CliRunner().invoke(app, ["report", str(run_dir), "--format", "docx"])
     assert bad_fmt.exit_code == 2
 
     _tamper(run_dir / "audit.sqlite", "DELETE FROM events WHERE id = 2")

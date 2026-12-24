@@ -433,7 +433,7 @@ def test_juice_shop_passive_modules(ctx_factory):
     # B11 access control, B12 money, B13a account/payments/CSRF, B14 input-abuse/data-exposure/availability)
     # send gated POSTs by design. DataExposureModule logs in (C8.1/C8.8), InputAbuseModule writes, and
     # AvailabilityModule posts a depth-bomb for C6.3.
-    active = ("AuthModule", "AccountModule", "AccessControlModule", "MoneyModule", "PaymentsModule",
+    active = ("AuthModule", "AccountModule", "AccessControlModule", "MoneyModule", "PaymentsModule", "MoneyRecordsModule", "CacheModule",
               "RequestForgeryModule", "InputAbuseModule", "DataExposureModule", "AvailabilityModule")  # fmt: skip
     passive = [m for m in installed_modules() if m.name not in active]
     mods = [NucleiModule(use_nuclei=False) if isinstance(m, NucleiModule) else m for m in passive]

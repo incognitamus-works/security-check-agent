@@ -40,8 +40,8 @@ def report_for(ctx_factory, review, **scope_kw) -> tuple[str, object, RunResult]
     return render_markdown(rep), rep, RunResult.load(ctx.run_dir / "results.json")
 
 
-def test_seven_questions_each_with_good_and_bad_answers():
-    assert list(QUESTIONS) == [f"K{n}" for n in range(1, 8)]
+def test_ten_questions_each_with_good_and_bad_answers():
+    assert list(QUESTIONS) == [f"K{n}" for n in range(1, 11)]
     for q in QUESTIONS.values():
         assert any(o.severity is None for o in q.options.values()) and any(o.severity for o in q.options.values())
 
@@ -53,6 +53,22 @@ def test_ratings():
     assert got["K3"] == (Rating.UNKNOWN, None) and got["K4"] == got["K7"] == (Rating.NOT_ASSESSED, None)
     assert all(i.source is FindingSource.OWNER_REPORTED for i in r.items)
     assert all(bool(i.recommendation) == (i.rating in (Rating.GAP, Rating.UNKNOWN)) for i in r.items)
+
+
+@pytest.mark.parametrize("qid, answer, rating, severity", [
+    ("K8", "strong", Rating.GOOD, None), ("K8", "length_only", Rating.GAP, "low"), ("K8", "weak", Rating.GAP, "medium"),
+    ("K9", "closed", Rating.GOOD, None), ("K9", "partial", Rating.GAP, "low"), ("K9", "none", Rating.GAP, "medium"),
+    ("K10", "all_ended", Rating.GOOD, None), ("K10", "all_remain", Rating.GAP, "medium"),
+])  # fmt: skip
+def test_account_questions(qid, answer, rating, severity):
+    item = next(i for i in build_review("ask", answers(**{qid: {"answer": answer}})).items if i.id == qid)
+    assert (item.rating, item.severity and item.severity.value) == (rating, severity)
+    assert item.source is FindingSource.OWNER_REPORTED
+
+
+def test_an_answers_file_with_only_the_first_seven_still_loads():
+    r = build_review("ask", answers(**{f"K{n}": {"answer": DONT_KNOW} for n in range(1, 8)}))
+    assert [i.rating for i in r.items] == [Rating.UNKNOWN] * 7 + [Rating.NOT_ASSESSED] * 3
 
 
 def test_skip_ignores_answers():
@@ -117,8 +133,8 @@ def test_results_from_before_b15_still_make_a_report(ctx_factory):
 
 def test_cli_asks_and_writes_an_answers_file(tmp_path):
     out = tmp_path / "answers.yaml"
-    # K1: a wrong number first, then 3 with a note; K2: 1; K3-K7: Enter; then who answered.
-    typed = "9\n3\nold shop\n1\n\n" + "\n" * 5 + "Ana, owner\n"
+    # K1: a wrong number first, then 3 with a note; K2: 1; K3-K10: Enter; then who answered.
+    typed = "9\n3\nold shop\n1\n\n" + "\n" * 8 + "Ana, owner\n"
     r = CliRunner().invoke(app, ["config-review", str(out)], input=typed)
     assert r.exit_code == 0, r.output
     a = load_answers(out)
@@ -130,5 +146,5 @@ def test_cli_asks_and_writes_an_answers_file(tmp_path):
 def test_cli_template_and_no_answers(tmp_path):
     assert CliRunner().invoke(app, ["config-review", str(tmp_path / "t.yaml"), "--template"]).exit_code == 0
     assert load_answers(tmp_path / "t.yaml").answered_by
-    r = CliRunner().invoke(app, ["config-review", str(tmp_path / "n.yaml")], input="\n" * 7)
+    r = CliRunner().invoke(app, ["config-review", str(tmp_path / "n.yaml")], input="\n" * len(QUESTIONS))
     assert r.exit_code == 0 and not (tmp_path / "n.yaml").exists()

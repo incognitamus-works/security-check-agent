@@ -23,8 +23,9 @@ How it stays safe (R2, R7, R8, P2):
 
 The rest of C4 lives in ``payments.py`` (B13a): C4.1 price tampering, C4.4 races
 (the capped burst allowance), C4.5 checkout skipping, C4.6 forged webhooks, C4.7
-refund abuse and C4.11 shipping/tax. Still not built: coupon reuse and stacking
-with codes the owner provides, and C4.8/C4.9/C4.10/C4.12-C4.15.
+refund abuse and C4.11 shipping/tax. ``money_records.py`` (B17c) has C4.8, C4.9,
+C4.10 and C4.12-C4.15. Still not built: coupon reuse and stacking with codes the
+owner provides.
 """
 
 from __future__ import annotations

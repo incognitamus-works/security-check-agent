@@ -35,6 +35,7 @@ from seccheck.models.checks import (
     expand_check_ids,
     is_check_ref,
 )
+from seccheck.models.outside import parse_bucket, shared_domain, under
 
 _ENV_NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 _HOST_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
@@ -194,6 +195,45 @@ class Chatbot(_Strict):
         return _http_url(v)
 
 
+class OutsideLookups(_Strict):
+    """Read-only lookups outside allowed_hosts (C1.6, C1.7). Off unless the owner lists what is theirs."""
+
+    domains: list[str] = Field(default_factory=list, description="The owner's domains to look for subdomains of (DNS).")
+    certificate_logs: bool = Field(
+        default=False, description="Also search crt.sh for them. This tells crt.sh, a third party, the domain names."
+    )
+    buckets: list[str] = Field(
+        default_factory=list, description="URLs of the owner's own storage buckets (S3, GCS, Azure Blob)."
+    )
+
+    @field_validator("domains")
+    @classmethod
+    def _domains(cls, v: list[str]) -> list[str]:
+        out = []
+        for raw in v:
+            d = raw.strip().lower().rstrip(".")
+            if not _HOST_RE.match(d):
+                raise ValueError(f"{raw!r} is not a bare domain name")
+            if shared_domain(d):
+                raise ValueError(f"{raw!r} is shared by many owners; list your own domain")
+            out.append(d)
+        return out
+
+    @field_validator("buckets")
+    @classmethod
+    def _buckets(cls, v: list[str]) -> list[str]:
+        for u in v:
+            if not u.startswith("https://") or parse_bucket(u) is None:
+                raise ValueError(f"{u!r} is not an https URL of an S3, Google Cloud Storage or Azure Blob bucket")
+        return v
+
+    @model_validator(mode="after")
+    def _logs_need_domains(self) -> OutsideLookups:
+        if self.certificate_logs and not self.domains:
+            raise ValueError("certificate_logs needs at least one entry in domains")
+        return self
+
+
 class Limits(_Strict):
     """R5: enforced by the HTTP layer."""
 
@@ -247,6 +287,7 @@ class Scope(_Strict):
     callback: Callback | None = None
     test_inbox: TestInbox | None = None
     chatbot: Chatbot | None = None
+    outside_lookups: OutsideLookups = Field(default_factory=OutsideLookups)
 
     @field_validator("target")
     @classmethod
@@ -294,6 +335,9 @@ class Scope(_Strict):
             raise ValueError(f"target host {host!r} is not in allowed_hosts")
         if self.chatbot and urlsplit(self.chatbot.url).hostname not in self.allowed_hosts:
             raise ValueError("chatbot.url: its host is not in allowed_hosts")
+        for d in self.outside_lookups.domains:
+            if not any(under(h, d) for h in self.allowed_hosts):
+                raise ValueError(f"outside_lookups.domains: no allowed host belongs to {d!r}")
 
         if self.payments and self.payments.mode == "live":
             if self.environment is Environment.STAGING:

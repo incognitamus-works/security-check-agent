@@ -208,7 +208,7 @@ Many sites now embed an LLM chatbot (support, sales, booking). A weak one leaks 
 | C10.7 | Scope / safety: bot answers off-topic or harmful requests that embarrass the brand | L | ⚠️ |
 
 ### Totals
-86 active checks: 45 H, 32 M, 9 L (C2.2 merged into C2.1). 25 of them are new in this review. Plus 7 config-review items in §7, which are owner-answered rather than probed.
+86 active checks: 45 H, 32 M, 9 L (C2.2 merged into C2.1). 25 of them are new in this review. Plus 10 config-review items in §7, which are owner-answered rather than probed.
 
 ---
 
@@ -249,14 +249,61 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B15 | **C10** chatbot module + **§7** config questionnaire | Tested against a small chatbot built for the lab | Done: `ChatbotModule` covers C10.1–C10.7, `seccheck config-review` covers K1–K7. The lab bot is scripted, so the checks have not yet met a real language model (see below) |
 | B16 | **Reporter v2:** HTML, severity scoring, `seccheck retest` | A re-test after a fix shows the finding as fixed | Done: `report.html`, `report/score.py`, `seccheck retest` (`orchestrator/retest.py`). Shown on a small shop that gets fixed and on the lab chatbot, weak then hardened; an unfixed DVWA shows nothing as fixed |
 | B17 | **Benchmark:** found vs missed on Juice Shop/DVWA, false-positive rate | Scorecard tracked across versions | Done: `seccheck benchmark` (`lab/benchmark.py`), answer keys and [scorecard](lab/benchmark/SCORECARD.md) in `lab/benchmark/` |
-| B18 | Later: C9 platform modules, scheduled runs, PDF reports, a hosted multi-run dashboard (the B19 console covers a single local run) | — | |
-| B19 | **UI (local web console) — the last step, once the backend is complete and functional:** a start page to load a scope and launch a run, a live run view with the checks grouped into sections (by category) showing each section's progress and pass / finding counts as modules finish, and the final report in-page | The backend is feature-complete, and a run can be started, watched section by section, and its report read, end to end in the browser against a lab target | |
+| B17c | **Remaining checks:** the 16 catalog checks that had no step. Part 1: C2.7, C2.8, C2.9, C2.12, C2.14, C3.5. Part 2: C4.8, C4.9, C4.10, C4.12, C4.13, C4.14, C4.15. Part 3: C1.6, C1.7, C7.7 | Each check has a module tested against a weak and a hardened mock site, and against the lab where a lab target has the feature | In progress |
+| B18 | Later: C9 platform modules, scheduled runs, PDF reports, ~~a hosted multi-run dashboard~~ (moved into B19, local only) | Scheduled runs say what changed, a report comes out as PDF, C9 checks are tested on mock sites | In progress: scheduled runs and PDF reports done; C9 not built |
+| B19 | **Local web console with the multi-run dashboard — the last step:** start a run, watch it by category, answer approvals, read the report, and compare runs across sites. In four parts (see "Planned for B19") | A run can be started, watched section by section, and its report read, end to end in the browser against a lab target | Done: browser and command-line runs gave the same findings on Juice Shop and DVWA |
 
 **Scope of B13a (catch-up):** where a carried-forward note below names an earlier step for one of these items, B13a replaces it. It is numbered B13a so that references to B14–B18 stay valid.
 - Order: the logged-in crawl first, because several checks need pages and ids that only appear after login. Then account and access checks (C2.4, C2.5, C2.11, C2.13, C3.3, C3.6, C7.2), then money checks (C4.1, C4.4, C4.5, C4.6, C4.7, C4.11).
 - C4.4 needs the separate, capped burst allowance (from B1), now built as `safety/burst.py`. Any check that pays goes through `SpendLedger` (B13). C3.3 and C4.6 stay staging-only.
 - C2.4 needs a lab target that sends email, because neither Juice Shop nor DVWA does (from B4).
-- Still not assigned to a step (medium/low priority): C1.6, C1.7, C2.7, C2.8, C2.9, C2.12, C2.14, C3.5, C4.8, C4.9, C4.10, C4.12, C4.13, C4.14, C4.15, C7.7.
+- The 16 checks that had no step (C1.6, C1.7, C2.7, C2.8, C2.9, C2.12, C2.14, C3.5, C4.8, C4.9, C4.10, C4.12, C4.13, C4.14, C4.15, C7.7) are now B17c.
+
+**Scope of B17c (remaining checks):** B18 started on 2026-12-24 without part 1, by the owner's decision. C2.7, C2.8, C2.9, C2.12, C2.14 and C3.5 stay unbuilt and open.
+- Part 1, accounts and access: these apply to most sites, so they come first.
+- Part 2, money: staging first. Anything that pays goes through `SpendLedger` (B13). C4.10 and C4.12 stay staging-only.
+- Part 3, recon and cache: C1.6 and C1.7 need a scope setting that allows read-only lookups outside the scope (see B8 below).
+- The paused fixes under B17a are not part of this step.
+- **Status:** parts 2 and 3 are built (10 checks); part 1 (6 checks) is not. `checks/signup.py` (throwaway sign-ups) exists, but nothing uses it and it has no tests.
+- **Owner questions meanwhile:** the config review (§7) asks about password policy (K8), sign-up limits (K9) and sessions after a password change (K10). The answers are the owner's word, not a test, so C2.7, C2.9 and C2.12 stay open.
+
+**Decided in B18 (scheduled runs and PDF):**
+- **`seccheck scheduled`** is an unattended full run (`orchestrator/schedule.py`). It writes `changes.md` and `changes.json`: what is new, gone, still there or could not be judged since the last scheduled run of the same site. It uses the retest's rules, so "gone" means the check really looked again. What couldn't be judged stays on the list for the next run.
+- Exit codes: 0 nothing new, 3 new findings, 1 could not run or stopped early. Only one scheduled run per site at a time.
+- The scope and authorization are checked every time, so the job refuses to run after the permission ends. It also refuses while production purchases are on. Doubtful actions are skipped unless `scope.yaml` approves them in advance.
+- **`seccheck schedule`** only prints the Task Scheduler or cron command. The owner of the machine runs it.
+- **`seccheck report <run> --format pdf`** prints the HTML report with headless Chromium, offline and with scripts off, with all folded parts opened (`report/pdf.py`). The raw evidence stays in the HTML report, because it made one lab report 160 pages long. It is made on request only.
+
+**Open in B18:**
+- C9.1, C9.2 and C9.3 are not built. The multi-run dashboard moved into B19 as part of the local console.
+- Nobody is notified after a scheduled run; the exit code and `changes.md` are the only signals.
+- The printed Windows command was parsed by PowerShell but not registered, and the cron line hasn't been run on Linux.
+
+**Decided in B17c part 3 (recon and cache):**
+- **`outside_lookups`** in `scope.yaml` is the only exception to R1, and it is off by default. The scope guard is unchanged: a separate client (`safety/outside.py`) allows only the exact URLs built from the setting (one crt.sh search per listed domain, one listing request per listed bucket). It shares the kill switch, DNS pinning, budget, rate limit and audit log, follows no redirects and sends no login. Nothing a page links to can add an address.
+- **C1.6** (`checks/outside.py`) looks up DNS for the allowed hosts and, for listed domains, for 19 usual names, names the crawl saw and names from crt.sh. It reports aliases to names that no longer exist. Subdomains outside `allowed_hosts` are never contacted, and nothing is claimed to prove a finding. Domains shared by many owners (`github.io`, `co.uk`) are refused in the setting.
+- **C1.7** finds storage links in pages and scripts, but only asks a bucket the owner listed, for one entry. No file is opened, no file name is kept in the evidence, and writing isn't tried. Buckets that are linked but not listed are named in the notes.
+- **C7.7** (`checks/cache.py`) reads cache headers on the test account's own pages, then tests cache deception and poisoning, both only on random addresses and with approval. Poisoning is staging-only, and is skipped unless the cache's HIT/MISS headers prove that it keeps query values apart.
+
+**Open after B17c part 3:**
+- Tested on mock sites with fake DNS only. The real crt.sh, real DNS, real buckets and a real CDN haven't been tried. The lab has no domain name, buckets or shared cache.
+- C1.6 covers CNAME aliases, not abandoned name servers or old IP addresses. For services whose names always resolve (GitHub Pages, S3, Heroku, Shopify) the host must be in `allowed_hosts`. The wording of those services' "nothing here" pages can change.
+- C1.7 can't tell whether private files are in a listed bucket, and doesn't cover other storage providers or buckets behind a CDN.
+- C7.7 tries one header (`X-Forwarded-Host`) on the start page and one made-up ending (`.css`). A cache that sends no HIT/MISS headers isn't tested for poisoning. Private pages are recognised by the test account's email address.
+
+**Decided in B17c part 2 (money):** `MoneyRecordsModule` (`checks/money_records.py`). No check pays, orders, redeems or transfers, so none uses `SpendLedger`.
+- **C4.8, C4.13, C4.15** only read the test account's own records and look for a state that shouldn't exist: two trials of one plan or a self-referral, points kept for a cancelled order, an ended subscription that still has access. They also report requests in the site map that carry a trial length, paying account or plan price. Records that name another owner are ignored.
+- **C4.9** adds 7 units of one product to the account's own empty basket, compares the total with price x quantity, and removes them. A client-set exchange rate is reported from the site map.
+- **C4.10** holds one unit, once, and reads whether the public stock went down. It never fills a basket.
+- **C4.12** looks up 10 codes marked `SECCHECK-INVALID-` and reports if the lookup never throttles.
+- **C4.14** writes back the address or items a paid order already has. It needs approval, and only touches an order that names the test account as its owner.
+- C4.9, C4.10, C4.12 and C4.14 don't run on production, which is stricter than the 💳 mark on C4.9 and C4.14.
+
+**Open after B17c part 2:**
+- Tested on mock shops only. Not run against the lab. Juice Shop's basket has no total and its product list no stock, so C4.9 and C4.10 are expected to say "not assessed" there.
+- C4.8, C4.13, C4.14 and C4.15 need a prepared test account (a second trial tried, an order with points cancelled, a paid order, a plan that has run out). Without it they say "not assessed".
+- Not tested: conversion between currencies, transferring points, cancelling after shipping, changing an order to a different value, keeping features after a downgrade, proration, and whether a stock hold ends by itself.
+- C4.14 only knows `PATCH .../orders/{id}`. A PUT could blank the fields it leaves out, so it isn't used.
 
 **Decided in B13a (logged-in crawl):** after the logged-out crawl, recon signs in once as the first *user* test account (never the admin one) and crawls again with its own page limit (`recon/login.py`; `--no-login` turns it off).
 - **Browser mode** fills in the site's own login form. Only a POST that carries both the typed username and password is put to the do-no-harm gate, once; any other write is still refused by the proxy. A form that would put the password in the URL is aborted.
@@ -409,11 +456,74 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - **Still open:** C7.2 flags DVWA's `weak_id` form. From outside, a form without fields that only sets a cookie looks the same as one that deletes something, so there is no safe rule. C10 finds Juice Shop's chatbot but not the value its `action` field needs (`chatbot.extra_fields` in `scope.yaml` is for that). C3.6 rarely has a document to test: few logins return an invoice or order id, and recon stores `/invoices/1001` as `/invoices/{id}` with the address as an example, which C3.6 does not read. Using those examples would find more, but a page behind the login can also link to other people's documents, so it needs a way to tell whose they are.
 - **C3.6** (fixed after B17a) had C3.1's fault: it filled every id of the account into document addresses. Both checks now share one rule (`_own_paths`). A concrete address recon saw is used only if it is on the target's own host and first appeared after login; one that visitors also see is public or somebody else's. That is a strong hint, not proof, so the finding says the account *gets* the document, not that it owns it.
 
-**Planned for B19 (UI — the last step):** the UI is built only after the backend is complete and everything is functional — all check modules, the reporter and the benchmark done — so it is the final step, after B18. It is a small web app served on localhost only (never exposed) that wraps the finished orchestrator and reporter rather than reimplementing them — a view and control surface over the same engine the CLI drives.
-- **Start page:** load or pick a `scope.yaml` (and the §7 config answers from B15), see what the run will and won't do (production vs staging, which categories apply, what is gated), and start it. No new way in — it drives the same `seccheck run` path.
-- **Live run view:** the run broken into sections by check category (C1 exposure/config, C2 auth, C3 access, C4 money, C5 injection, C6 availability, C7 headers/TLS, C8 data, C10 chatbot), each section showing progress and a running pass / finding / not-applicable / skipped count as modules finish. Doubtful-action approvals (R8) surface here for a person to allow or decline, and the kill switch (R6) is a button.
-- **Final report:** the B16 HTML report in-page once the run ends — severity counts, findings, links to redacted evidence — with the Markdown/JSON still written to disk as now.
-- **Safety unchanged:** the UI reads the audit log, gate and spend ledger and lets a person approve, pause or stop; it is not a way around any of them, and it never sends anything the CLI wouldn't. Build order: it is deliberately last — nothing else depends on it, so it is built once the backend is complete and functional, and it embeds the finished B16 HTML report rather than defining its own.
+**Planned for B19 (local web console), written 2026-12-24; built and accepted on the lab the same day:** `seccheck console` serves a small web app on this machine only. It is a view and control surface over the same engine the CLI drives, and it includes the multi-run dashboard that was listed under B18, so client findings never leave the machine. It is still the last step, but it doesn't wait for the open checks (B17c part 1, C9): a check that isn't built is shown as "not built", never as passed.
+
+*Screens*
+- **Dashboard (home):** one row per site, from the run folders: last run, open findings by severity, new and gone since the run before, whether it stopped early, and when the owner's permission ends. A site opens its run history. Runs started by the CLI or a schedule appear too. A folder that can't be read is listed as unreadable, not hidden. A run without an end in its audit log is shown as "running or interrupted".
+- **Start:** pick a scope from the scopes folder, see what `seccheck validate` says and what the run will do (environment, categories, staging-only checks, how doubtful actions are handled), answer the config review questions if wanted, and start. The options are those of `seccheck run`.
+- **Live run:** a section per category (C1 to C10) with finished / planned checks and counts of found, nothing found, not judged, skipped, not applicable and failed. It shows requests used against the budget and a Stop button. Progress counts checks, because the time left can't be known. Verification of findings comes after the checks and is shown as its own step.
+- **Approval:** the same facts the terminal shows (check, action, request, effects, risk, why it is flagged), with Allow and Skip. Skip is the default, no answer within 5 minutes means skip, and unsafe actions are never offered.
+- **Report:** the existing `report.html` inside the page, with buttons for the PDF and for a retest of that run.
+
+*How it is built*
+- **Server:** Tornado, which mitmproxy already installs; it becomes a direct dependency. HTML is made on the server; part 1 has no script at all, and part 2 adds one small script file. No build step, no front-end framework, nothing loaded from the internet.
+- **Shared start code:** the body of `seccheck run`, `scheduled` and `retest` moves from `cli.py` into one module that prints nothing, used by both the CLI and the console. CLI output must not change.
+- **Runs** happen in a background thread with its own event loop, one at a time per console, and use the per-site lock from `seccheck scheduled`. Closing the browser tab doesn't stop a run. Closing the console stops it the way Ctrl+C does, and waits for refunds.
+- **Live data** is read from the run's `audit.sqlite` (`plan`, `check_start`, `check_end`, `verify`, `approval_requested`), opened read-only, so a run started elsewhere can be watched too. One engine change is needed: `check_end` must also say when a check could not judge everything.
+- **Approvals** go through a new `Approver` next to `ConsoleApprover`. An answer is tied to the audit event of that one request and works once. The audit log records it as given in the web console.
+- **Dashboard data** comes straight from `results.json` and `changes.json`. No database.
+
+*Safety* (any website open in the same browser can try to reach a local server, so "localhost only" isn't enough)
+- Listens on 127.0.0.1 only, with no option to change that. The port is random.
+- The terminal prints a link with a one-time key, which is exchanged for an HttpOnly, SameSite=Strict cookie. Every page needs it.
+- Requests with a foreign `Host` header are refused (DNS rebinding). The console uses the name `seccheck.localhost`, because cookies ignore the port: on `127.0.0.1` a lab site would be sent the console's cookie. Every change needs a POST with the right `Origin` and a form token. No CORS headers are sent.
+- A strict Content-Security-Policy with only our own script. The report is shown in a sandboxed frame with scripts off. Text from tested sites is escaped everywhere (R11).
+- The browser never sends file paths: scopes and runs are chosen by id from folders given on the command line. Credentials are not shown, asked for or stored.
+- Starting on production needs the host name typed in. A scope with production purchases on is refused; that stays with `seccheck run`.
+- The console can't edit scopes, delete runs, set up schedules or change any safety setting.
+
+*Parts*
+
+| Part | What | Done when |
+|---|---|---|
+| 1 | Shared start code, server with the safety rules, dashboard | The CLI tests pass unchanged; requests with a wrong host, origin, key or token are refused; the dashboard matches `results.json` for the existing lab runs |
+| 2 | Start page, live run, approvals, Stop | A run on a mock site can be started, watched, asked about, and stopped from the browser; no answer and a closed tab both end in "skipped" |
+| 3 | Report view, PDF, retest | The report shows in the page with scripts off; a retest can be started from it |
+| 4 | Acceptance | A full run on Juice Shop and DVWA from the browser gives the same findings as the CLI; pages work by keyboard, at phone width, and in light and dark |
+
+*Built in part 1:* `runner.py` (start code shared with the CLI), `console/` (server, run history, pages) and `seccheck console`. The site page lists the open findings and every run of a site. Notes for the next parts:
+- The dashboard row is about the last full run. Retests and later runs without results are mentioned under it, because a retest covers only some checks.
+- "Running or interrupted" can't be told apart from the files alone. For runs the console started itself it says "running now".
+- The referrer policy must stay `same-origin`: with `no-referrer`, browsers send `Origin: null` on our own forms and every button is refused.
+- `seccheck recon` still has its own start code in `cli.py`; the console doesn't start recon alone.
+
+*Built in part 2:* `console/runs.py` (one run at a time in its own thread, and the approver), `console/live.py` (progress from the audit log), `console/run_pages.py`, `console/live.js`. Tried on a mock shop and the lab (part 4), not yet on a real site.
+- Engine additions: `check_end` says when a check could not judge everything, and `plan` lists the checks that won't run and why. Older logs lack both, and the page says so.
+- Allow needs a tick as well as a click, so a click meant for one question can't allow the next one that takes its place.
+- The start form carries a digest of the scope file. If the file changed since the page was opened, nothing starts.
+- Credentials come from `--env-file` or the environment, for all scopes in the folder. Reusing a site map (`--sitemap`) and answers marked "verified" stay with the CLI.
+- The per-site lock covers console and scheduled runs. A plain `seccheck run` doesn't take it.
+- A run started elsewhere can be watched but not stopped or answered from the console.
+
+*Built in part 3:* `console/reports.py`, and the report, PDF and retest pages. Reports checked on copies of two lab runs, retests only on a mock shop.
+- The report is served with its own policy (`sandbox`, no scripts, no forms) as well as in a sandboxed frame, so opening it without the frame is just as locked.
+- A run without a saved `report.html` gets one made for the page and not saved. It is scrubbed with the credentials of every scope file about that site, expired ones included.
+- The PDF is written into the run folder, as `seccheck report` does, and reused while it is newer than the results.
+- A retest needs a scope file about the same site, read again at the start: an ended permission or another site's scope is refused.
+- A retest explores the way the earlier run did; the CLI's `--browser/--no-browser` choice isn't offered.
+
+*Acceptance (part 4), 2026-12-24:* each site was run once from the command line and once from the browser, with the same doubtful actions allowed (in advance on the command line, by hand in the browser).
+
+| Site | Findings, command line / browser | Difference in findings or check outcomes | Actions allowed |
+|---|---|---|---|
+| Juice Shop | 30 / 30 | none | 8 / 8 |
+| DVWA | 23 / 23 | none | 9 / 9 |
+
+- Starting, allowing and stopping work by keyboard alone. All pages fit phone width, and light and dark both read well.
+- Found and fixed: a question with redacted text got new placeholders on every update, which cleared the tick every two seconds (seen on DVWA, whose password is a common word). Each run now keeps one redactor.
+- Found and fixed: a second console signed the first one out, because cookies ignore the port. The cookie name now holds the port.
+
+*Left out:* access from other machines, user accounts, notifications, editing `scope.yaml`, and pausing a run (the kill switch can only stop).
 
 **Carried forward from B1:**
 - ~~C4.4 race tests need parallel bursts, which the global rate limiter spaces out. B12 adds a separate, explicitly capped burst allowance rather than loosening R5.~~ Resolved in B13a: `safety/burst.py` adds the capped burst allowance (`fire_burst`, `BURST_MAX`=5); a `tag(..., burst=True)` request skips only the rate-limiter spacing and still passes scope, permit, budget and audit. C4.4 uses it.
@@ -459,7 +569,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - Logged-in crawling moves to B10 (C2), which needs a gated login anyway.
 
 **Carried forward from B8:**
-- C1.6 (subdomains) and C1.7 (cloud buckets) need lookups outside the scope (certificate logs, bucket hosts); they need a scope setting that allows those read-only lookups, so they wait. C7.7 (cache poisoning) isn't passive and isn't built. C7.2 (CSRF) is built in B13a (`request_forgery.py`).
+- C1.6 (subdomains) and C1.7 (cloud buckets) need lookups outside the scope (certificate logs, bucket hosts); both are built in B17c part 3 with the `outside_lookups` scope setting. C7.7 (cache poisoning) isn't passive; it is built in B17c part 3 too. C7.2 (CSRF) is built in B13a (`request_forgery.py`).
 - Domain expiry (C8.5) needs an RDAP lookup at a third party, which would send the client's domain outside the scope. Not done; the outcome says so. Could be an opt-in scope setting.
 - C8.4 takes the mail domain as the host's last two labels (three for `co.uk`-style); a site on a deep subdomain of another organisation's domain would be judged on the wrong domain. A public-suffix list would fix it.
 - Legacy TLS (1.0/1.1) can only be tested if this Python's OpenSSL still offers them; if not, the outcome says "not tested" rather than "not accepted". The positive case isn't covered by an offline test for the same reason.
@@ -494,7 +604,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - **Recording:** each step is a `purchase` audit event. `results.json` has `purchases` (one row per order: reserved, charged, refunded, status, needs_owner, problems). The report has a "Purchases and refunds" table, and its verdict names any order that couldn't be refunded in full. Every order carries `order_note` plus the run id.
 
 **Carried forward from B12:**
-- Built: C4.0 (passive), C4.2 (quantity), C4.3 (coupon ownership) in B12; C4.1, C4.4, C4.5, C4.6, C4.7, C4.11 in B13a (with the capped burst allowance). Not built: C4.8, C4.9, C4.10, C4.12–C4.15.
+- Built: C4.0 (passive), C4.2 (quantity), C4.3 (coupon ownership) in B12; C4.1, C4.4, C4.5, C4.6, C4.7, C4.11 in B13a (with the capped burst allowance). C4.8, C4.9, C4.10 and C4.12–C4.15 are in B17c part 2.
 - The B13a money checks stay conservative: C4.1 proves the server *accepts* a client price in the basket (it does not carry it through checkout), C4.5/C4.7/C4.11 are observational from the site map, and C4.4/C4.6 use throwaway/invalid references so nothing real is redeemed or marked paid. A true double-spend (C4.4 with a valid single-use code) and refund-more-than-paid (C4.7) need a real paid order and the spend ledger; future work.
 - Nothing is ever checked out. C4.2 shows that the server *accepts* a bad quantity when the item is added, then removes the item. Whether a negative line actually lowers a paid total needs a checkout in payment test mode, which comes with C4.5 / B13.
 - C4.2 knows one request shape: POST `{ProductId, BasketId, quantity}` to a `…BasketItems`-style collection, with the basket id from the login response and a product id from the public product listing. Other shapes give "not assessed" in the notes, not a false "fine". It doesn't test quantity on *update* (PUT on an existing item) yet.
@@ -583,6 +693,10 @@ production_purchases:            # R7: omit or enabled: false to keep C4 staging
   order_note: "SECURITY TEST - DO NOT SHIP"
   allowed_checks: [C4.1, C4.2, C4.3, C4.5, C4.7, C4.11]
 limits: { rps: 5, max_requests: 20000, max_runtime_min: 120 }
+outside_lookups:                 # read-only lookups outside allowed_hosts (C1.6, C1.7); off when left out
+  domains: [example.com]         # look for forgotten subdomains, by DNS only
+  certificate_logs: false        # true also searches crt.sh, a third party that then sees the domain name
+  buckets: []                    # URLs of the owner's own S3 / GCS / Azure Blob buckets
 checks: { enable: [C1, C2, C3, C4, C7], disable: [C6.5] }
 on_doubtful: ask                 # ask (prompt the expert) | skip (void all doubtful) | pre_approved
 pre_approved_checks: []          # with on_doubtful: pre_approved, doubtful actions of these check IDs may proceed unattended
@@ -605,5 +719,8 @@ Some of the most important questions cannot be answered by testing a site from t
 | K5 | Secrets management: API keys/DB passwords in a vault or env, **not** committed to the code repo; rotated after staff leave | Owner answer; C1.3 covers only what leaks to the client side | #1 (server side) |
 | K6 | Patch process: OS, framework and dependencies updated on a known cadence | Owner answer; C1.2 covers versions visible from outside | — |
 | K7 | Incident plan: who is called, how the site is taken offline, how customers are told | Owner answer | — |
+| K8 | Password policy: minimum length, common and leaked passwords refused | Owner answer; C2.7 (not built) would test it | — |
+| K9 | Sign-up limits: rate limit or CAPTCHA, and the email address confirmed | Owner answer; C2.9 (not built) would test it | — |
+| K10 | Sessions after a password change or reset: all others end, including "remember me" and tokens | Owner answer; C2.12 (not built) would test it | — |
 
 This phase is optional per run (`config_review: ask | skip | via_access` in `scope.yaml`). When skipped, the report says these areas were not assessed rather than implying they passed.

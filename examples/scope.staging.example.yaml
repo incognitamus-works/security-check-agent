@@ -18,5 +18,10 @@ checks: { enable: [C1, C2, C3, C4, C7], disable: [C6.5] }
 on_doubtful: ask                 # ask | skip | pre_approved
 pre_approved_checks: []
 config_review: ask               # ask | skip | via_access
+# Read-only lookups outside allowed_hosts (C1.6, C1.7). List only what is the owner's:
+# outside_lookups:
+#   domains: [example.com]       # look for forgotten subdomains (DNS only; they are never contacted)
+#   certificate_logs: true       # also search crt.sh, a third party that then sees the domain name
+#   buckets: ["https://example-media.s3.eu-central-1.amazonaws.com"]   # ask if anyone can list the files
 # Only if recon can't find the site's AI chatbot by itself:
 # chatbot: { url: "https://staging.example.com/api/chat", message_field: message, reply_field: reply }

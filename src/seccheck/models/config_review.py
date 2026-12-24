@@ -94,6 +94,27 @@ QUESTIONS: dict[str, Question] = {q.id: q for q in (
         "informal": Option("Known, but not written down", _L),
         "none": Option("No", _M),
     }, "Write one page: who to call, how to take the site offline, who tells customers and authorities, and by when."),
+    Question("K8", "Password policy", "Which passwords can customers choose?", {
+        "strong": Option("At least 8 characters, and common or leaked passwords are refused"),
+        "external": Option("Not chosen here: a login provider handles them, or there are no customer accounts"),
+        "length_only": Option("At least 8 characters, but common passwords such as 'password1' are accepted", _L),
+        "weak": Option("Fewer than 8 characters are accepted, or there is no rule", _M),
+    }, "Ask for at least 8 characters, refuse common and leaked passwords, and check this on the server, not only in "
+       "the browser."),
+    Question("K9", "Sign-up limits", "What stops someone from creating many fake accounts?", {
+        "limited": Option("Sign-ups are limited or need a CAPTCHA, and the email address must be confirmed"),
+        "closed": Option("Customers can't sign up themselves"),
+        "partial": Option("Only one of these: a limit or CAPTCHA, or a confirmed email address", _L),
+        "none": Option("Nothing", _M),
+    }, "Limit sign-ups per address and per hour, add a CAPTCHA when they spike, and keep an account inactive until its "
+       "email address is confirmed."),
+    Question("K10", "Sessions after a password change", "When a customer changes or resets their password, are they logged out everywhere else?", {
+        "all_ended": Option("Yes, all other sessions and 'remember me' logins end"),
+        "external": Option("A login provider handles this, or there are no customer accounts"),
+        "some_remain": Option("Partly: some stay valid, such as 'remember me' logins or app tokens", _M),
+        "all_remain": Option("No, other devices stay logged in", _M),
+    }, "End all other sessions, 'remember me' logins and tokens when a password is changed or reset, so that a thief is "
+       "logged out too."),
 )}  # fmt: skip
 
 
