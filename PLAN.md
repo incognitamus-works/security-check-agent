@@ -250,8 +250,8 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B16 | **Reporter v2:** HTML, severity scoring, `seccheck retest` | A re-test after a fix shows the finding as fixed | Done: `report.html`, `report/score.py`, `seccheck retest` (`orchestrator/retest.py`). Shown on a small shop that gets fixed and on the lab chatbot, weak then hardened; an unfixed DVWA shows nothing as fixed |
 | B17 | **Benchmark:** found vs missed on Juice Shop/DVWA, false-positive rate | Scorecard tracked across versions | Done: `seccheck benchmark` (`lab/benchmark.py`), answer keys and [scorecard](lab/benchmark/SCORECARD.md) in `lab/benchmark/` |
 | B17c | **Remaining checks:** the 16 catalog checks that had no step. Part 1: C2.7, C2.8, C2.9, C2.12, C2.14, C3.5. Part 2: C4.8, C4.9, C4.10, C4.12, C4.13, C4.14, C4.15. Part 3: C1.6, C1.7, C7.7 | Each check has a module tested against a weak and a hardened mock site, and against the lab where a lab target has the feature | In progress |
-| B18 | Later: C9 platform modules, scheduled runs, PDF reports, a hosted multi-run dashboard (the B19 console covers a single local run) | Scheduled runs say what changed, a report comes out as PDF, C9 checks are tested on mock sites | In progress: scheduled runs and PDF reports done; C9 and the dashboard not built |
-| B19 | **UI (local web console) — the last step, once the backend is complete and functional:** a start page to load a scope and launch a run, a live run view with the checks grouped into sections (by category) showing each section's progress and pass / finding counts as modules finish, and the final report in-page | The backend is feature-complete, and a run can be started, watched section by section, and its report read, end to end in the browser against a lab target | |
+| B18 | Later: C9 platform modules, scheduled runs, PDF reports, ~~a hosted multi-run dashboard~~ (moved into B19, local only) | Scheduled runs say what changed, a report comes out as PDF, C9 checks are tested on mock sites | In progress: scheduled runs and PDF reports done; C9 not built |
+| B19 | **Local web console with the multi-run dashboard — the last step:** start a run, watch it by category, answer approvals, read the report, and compare runs across sites. In four parts (see "Planned for B19") | A run can be started, watched section by section, and its report read, end to end in the browser against a lab target | In progress: part 1 of 4 done |
 
 **Scope of B13a (catch-up):** where a carried-forward note below names an earlier step for one of these items, B13a replaces it. It is numbered B13a so that references to B14–B18 stay valid.
 - Order: the logged-in crawl first, because several checks need pages and ids that only appear after login. Then account and access checks (C2.4, C2.5, C2.11, C2.13, C3.3, C3.6, C7.2), then money checks (C4.1, C4.4, C4.5, C4.6, C4.7, C4.11).
@@ -275,7 +275,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - **`seccheck report <run> --format pdf`** prints the HTML report with headless Chromium, offline and with scripts off, with all folded parts opened (`report/pdf.py`). The raw evidence stays in the HTML report, because it made one lab report 160 pages long. It is made on request only.
 
 **Open in B18:**
-- C9.1, C9.2 and C9.3 are not built. The multi-run dashboard is not built: where it is hosted and who can log in is undecided.
+- C9.1, C9.2 and C9.3 are not built. The multi-run dashboard moved into B19 as part of the local console.
 - Nobody is notified after a scheduled run; the exit code and `changes.md` are the only signals.
 - The printed Windows command was parsed by PowerShell but not registered, and the cron line hasn't been run on Linux.
 
@@ -456,11 +456,48 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - **Still open:** C7.2 flags DVWA's `weak_id` form. From outside, a form without fields that only sets a cookie looks the same as one that deletes something, so there is no safe rule. C10 finds Juice Shop's chatbot but not the value its `action` field needs (`chatbot.extra_fields` in `scope.yaml` is for that). C3.6 rarely has a document to test: few logins return an invoice or order id, and recon stores `/invoices/1001` as `/invoices/{id}` with the address as an example, which C3.6 does not read. Using those examples would find more, but a page behind the login can also link to other people's documents, so it needs a way to tell whose they are.
 - **C3.6** (fixed after B17a) had C3.1's fault: it filled every id of the account into document addresses. Both checks now share one rule (`_own_paths`). A concrete address recon saw is used only if it is on the target's own host and first appeared after login; one that visitors also see is public or somebody else's. That is a strong hint, not proof, so the finding says the account *gets* the document, not that it owns it.
 
-**Planned for B19 (UI — the last step):** the UI is built only after the backend is complete and everything is functional — all check modules, the reporter and the benchmark done — so it is the final step, after B18. It is a small web app served on localhost only (never exposed) that wraps the finished orchestrator and reporter rather than reimplementing them — a view and control surface over the same engine the CLI drives.
-- **Start page:** load or pick a `scope.yaml` (and the §7 config answers from B15), see what the run will and won't do (production vs staging, which categories apply, what is gated), and start it. No new way in — it drives the same `seccheck run` path.
-- **Live run view:** the run broken into sections by check category (C1 exposure/config, C2 auth, C3 access, C4 money, C5 injection, C6 availability, C7 headers/TLS, C8 data, C10 chatbot), each section showing progress and a running pass / finding / not-applicable / skipped count as modules finish. Doubtful-action approvals (R8) surface here for a person to allow or decline, and the kill switch (R6) is a button.
-- **Final report:** the B16 HTML report in-page once the run ends — severity counts, findings, links to redacted evidence — with the Markdown/JSON still written to disk as now.
-- **Safety unchanged:** the UI reads the audit log, gate and spend ledger and lets a person approve, pause or stop; it is not a way around any of them, and it never sends anything the CLI wouldn't. Build order: it is deliberately last — nothing else depends on it, so it is built once the backend is complete and functional, and it embeds the finished B16 HTML report rather than defining its own.
+**Planned for B19 (local web console), written 2026-12-24; part 1 built the same day, parts 2 to 4 not:** `seccheck console` serves a small web app on this machine only. It is a view and control surface over the same engine the CLI drives, and it includes the multi-run dashboard that was listed under B18, so client findings never leave the machine. It is still the last step, but it doesn't wait for the open checks (B17c part 1, C9): a check that isn't built is shown as "not built", never as passed.
+
+*Screens*
+- **Dashboard (home):** one row per site, from the run folders: last run, open findings by severity, new and gone since the run before, whether it stopped early, and when the owner's permission ends. A site opens its run history. Runs started by the CLI or a schedule appear too. A folder that can't be read is listed as unreadable, not hidden. A run without an end in its audit log is shown as "running or interrupted".
+- **Start:** pick a scope from the scopes folder, see what `seccheck validate` says and what the run will do (environment, categories, staging-only checks, how doubtful actions are handled), answer the config review questions if wanted, and start. The options are those of `seccheck run`.
+- **Live run:** a section per category (C1 to C10) with finished / planned checks and counts of found, nothing found, not judged, skipped, not applicable and failed. It shows requests used against the budget and a Stop button. Progress counts checks, because the time left can't be known. Verification of findings comes after the checks and is shown as its own step.
+- **Approval:** the same facts the terminal shows (check, action, request, effects, risk, why it is flagged), with Allow and Skip. Skip is the default, no answer within 5 minutes means skip, and unsafe actions are never offered.
+- **Report:** the existing `report.html` inside the page, with buttons for the PDF and for a retest of that run.
+
+*How it is built*
+- **Server:** Tornado, which mitmproxy already installs; it becomes a direct dependency. HTML is made on the server; part 1 has no script at all, and part 2 adds one small script file. No build step, no front-end framework, nothing loaded from the internet.
+- **Shared start code:** the body of `seccheck run`, `scheduled` and `retest` moves from `cli.py` into one module that prints nothing, used by both the CLI and the console. CLI output must not change.
+- **Runs** happen in a background thread with its own event loop, one at a time per console, and use the per-site lock from `seccheck scheduled`. Closing the browser tab doesn't stop a run. Closing the console stops it the way Ctrl+C does, and waits for refunds.
+- **Live data** is read from the run's `audit.sqlite` (`plan`, `check_start`, `check_end`, `verify`, `approval_requested`), opened read-only, so a run started elsewhere can be watched too. One engine change is needed: `check_end` must also say when a check could not judge everything.
+- **Approvals** go through a new `Approver` next to `ConsoleApprover`. An answer is tied to the audit event of that one request and works once. The audit log records it as given in the web console.
+- **Dashboard data** comes straight from `results.json` and `changes.json`. No database.
+
+*Safety* (any website open in the same browser can try to reach a local server, so "localhost only" isn't enough)
+- Listens on 127.0.0.1 only, with no option to change that. The port is random.
+- The terminal prints a link with a one-time key, which is exchanged for an HttpOnly, SameSite=Strict cookie. Every page needs it.
+- Requests with a foreign `Host` header are refused (DNS rebinding). The console uses the name `seccheck.localhost`, because cookies ignore the port: on `127.0.0.1` a lab site would be sent the console's cookie. Every change needs a POST with the right `Origin` and a form token. No CORS headers are sent.
+- A strict Content-Security-Policy with only our own script. The report is shown in a sandboxed frame with scripts off. Text from tested sites is escaped everywhere (R11).
+- The browser never sends file paths: scopes and runs are chosen by id from folders given on the command line. Credentials are not shown, asked for or stored.
+- Starting on production needs the host name typed in. A scope with production purchases on is refused; that stays with `seccheck run`.
+- The console can't edit scopes, delete runs, set up schedules or change any safety setting.
+
+*Parts*
+
+| Part | What | Done when |
+|---|---|---|
+| 1 | Shared start code, server with the safety rules, dashboard | The CLI tests pass unchanged; requests with a wrong host, origin, key or token are refused; the dashboard matches `results.json` for the existing lab runs |
+| 2 | Start page, live run, approvals, Stop | A run on a mock site can be started, watched, asked about, and stopped from the browser; no answer and a closed tab both end in "skipped" |
+| 3 | Report view, PDF, retest | The report shows in the page with scripts off; a retest can be started from it |
+| 4 | Acceptance | A full run on Juice Shop and DVWA from the browser gives the same findings as the CLI; pages work by keyboard, at phone width, and in light and dark |
+
+*Built in part 1:* `runner.py` (start code shared with the CLI), `console/` (server, run history, pages) and `seccheck console`. The site page lists the open findings and every run of a site. Notes for the next parts:
+- The dashboard row is about the last full run. Retests and later runs without results are mentioned under it, because a retest covers only some checks.
+- "Running or interrupted" can't be told apart from the files alone. Part 2 can, for runs the console started itself.
+- The referrer policy must stay `same-origin`: with `no-referrer`, browsers send `Origin: null` on our own forms and every button is refused.
+- `seccheck recon` still has its own start code in `cli.py`; the console doesn't start recon alone.
+
+*Left out:* access from other machines, user accounts, notifications, editing `scope.yaml`, and pausing a run (the kill switch can only stop).
 
 **Carried forward from B1:**
 - ~~C4.4 race tests need parallel bursts, which the global rate limiter spaces out. B12 adds a separate, explicitly capped burst allowance rather than loosening R5.~~ Resolved in B13a: `safety/burst.py` adds the capped burst allowance (`fire_burst`, `BURST_MAX`=5); a `tag(..., burst=True)` request skips only the rate-limiter spacing and still passes scope, permit, budget and audit. C4.4 uses it.

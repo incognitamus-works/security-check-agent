@@ -1,4 +1,4 @@
-"""seccheck command line: `validate`, `checks`, `lab` (the local test lab, B4), `evidence` (B5), `recon` (B6), `run` (B7), `tools` (B8), `report` (B9), `config-review` (B15), `retest` (B16), `benchmark` (B17), `scheduled` and `schedule` (B18)."""
+"""seccheck command line: `validate`, `checks`, `lab` (the local test lab, B4), `evidence` (B5), `recon` (B6), `run` (B7), `tools` (B8), `report` (B9), `config-review` (B15), `retest` (B16), `benchmark` (B17), `scheduled` and `schedule` (B18) and `console` (B19)."""
 
 from __future__ import annotations
 
@@ -141,28 +141,21 @@ def lab_down(volumes: bool = typer.Option(False, "--volumes", help="Also delete 
     _compose("down", *(["--volumes"] if volumes else []))
 
 
+def _cannot_start(e) -> typer.Exit:  # noqa: ANN001
+    typer.secho(e.headline, fg=typer.colors.RED, err=True)
+    for msg in e.details:
+        typer.echo(f"  error: {msg}", err=True)
+    return typer.Exit(1)
+
+
 def _scope_for_run(scope_file: Path, env_file: Path | None) -> tuple[Scope, dict[str, str]]:
     """Load the scope and credentials, or exit: the agent refuses to run on a scope with errors (R1)."""
-    from seccheck.lab.setup import load_env_file
+    from seccheck.runner import StartError, scope_for_run
 
     try:
-        scope = load_scope(scope_file)
-    except ScopeError as e:
-        typer.secho(f"INVALID  {scope_file}", fg=typer.colors.RED, err=True)
-        for msg in e.messages:
-            typer.echo(f"  error: {msg}", err=True)
-        raise typer.Exit(1) from None
-    if env_file is not None and not env_file.exists():
-        typer.secho(f"env file not found: {env_file}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(1)
-    env = {**os.environ, **(load_env_file(env_file) if env_file else {})}
-    problems = scope_problems(scope, env=env)
-    if problems.errors:
-        typer.secho(f"refusing to run: {scope_file} has errors (seccheck validate)", fg=typer.colors.RED, err=True)
-        for msg in problems.errors:
-            typer.echo(f"  error: {msg}", err=True)
-        raise typer.Exit(1)
-    return scope, env
+        return scope_for_run(scope_file, env_file)
+    except StartError as e:
+        raise _cannot_start(e) from None
 
 
 @app.command()
@@ -235,25 +228,16 @@ def _full_run(
     nuclei: bool, report: bool, config_answers: Path | None, runs_dir: Path,
 ) -> Path:  # fmt: skip
     """The body of `run`, also used by `scheduled`. Returns the run folder."""
-    from seccheck.checks.base import ModuleRegistry, installed_modules
     from seccheck.models.findings import OutcomeStatus
-    from seccheck.orchestrator import SiteMapMismatchError, run_orchestrator
-    from seccheck.recon import ReconLimits, SiteMap
+    from seccheck.runner import StartError, check_registry, full_run, load_site_map
     from seccheck.safety import ConsoleApprover, NoApprover, SafetyContext
 
     scope, env = _scope_for_run(scope_file, env_file)
-    sm = None
-    if sitemap is not None:
-        try:
-            sm = SiteMap.load(sitemap)
-        except (OSError, ValueError) as e:
-            typer.secho(f"cannot read site map {sitemap}: {e}", fg=typer.colors.RED, err=True)
-            raise typer.Exit(1) from None
-
-    from seccheck.checks.nuclei import NucleiModule
-
-    modules = [NucleiModule(use_nuclei=False) if isinstance(m, NucleiModule) and not nuclei else m for m in installed_modules()]
-    registry = ModuleRegistry(modules)
+    try:
+        sm = load_site_map(sitemap) if sitemap is not None else None
+    except StartError as e:
+        raise _cannot_start(e) from None
+    registry = check_registry(nuclei=nuclei)
     interactive = prompt and scope.on_doubtful == "ask" and sys.stdin.isatty()
     approver = ConsoleApprover() if interactive else NoApprover()
     review = _config_review(scope, config_answers, can_ask=prompt and sys.stdin.isatty())
@@ -265,15 +249,10 @@ def _full_run(
     if scope.on_doubtful == "ask" and not interactive:
         typer.secho("  doubtful actions will be skipped: nobody is at the terminal to approve them", fg=typer.colors.YELLOW)
     try:
-        result = asyncio.run(run_orchestrator(
-            ctx, sm, registry=registry, env=env, approver=approver, config_review=review,
-            **({} if sm else {"browser": browser, "limits": ReconLimits(max_pages=max_pages), "login": login}),
-        ))  # fmt: skip
-    except SiteMapMismatchError as e:
-        typer.secho(str(e), fg=typer.colors.RED, err=True)
-        raise typer.Exit(1) from None
-    finally:
-        ctx.close()
+        result = full_run(ctx, registry=registry, env=env, approver=approver, review=review, sitemap=sm,
+                          browser=browser, max_pages=max_pages, login=login)  # fmt: skip
+    except StartError as e:
+        raise _cannot_start(e) from None
 
     r = result.recon
     typer.echo(f"recon ({r.mode}): pages {r.pages}, endpoints {r.endpoints} ({r.api_endpoints} API); "
@@ -345,6 +324,26 @@ def scheduled_cmd(
     raise typer.Exit(3 if changes.new_ids else 1 if result.stopped else 0)
 
 
+@app.command("console")
+def console_cmd(
+    runs_dir: Path = typer.Option(Path("runs"), help="The run folders to show"),
+    scopes_dir: Path = typer.Option(Path("scopes"), "--scopes", help="Folder with scope files (*.yaml), to show when each permission ends"),
+) -> None:
+    """Open the web console on this machine: a dashboard of all sites and runs. Only this machine can reach it."""
+    from seccheck.console.server import serve
+
+    def ready(link: str) -> None:
+        typer.secho("The console is running. Open this link (it works once):", bold=True)
+        typer.echo(f"  {link}")
+        typer.echo("To close it, press Ctrl+C here or use the button in the page.")
+
+    try:
+        asyncio.run(serve(runs_dir, scopes_dir, ready))
+    except KeyboardInterrupt:
+        pass
+    typer.echo("Console closed.")
+
+
 @app.command("schedule")
 def schedule_cmd(
     scope_file: Path = typer.Argument(..., help="Path to scope.yaml"),
@@ -389,27 +388,18 @@ def retest_cmd(
     runs_dir: Path = typer.Option(Path("runs"), help="Where run folders are created, and where a run id is looked up"),
 ) -> None:
     """Test an earlier run's findings again after a fix: fixed, still present, or could not be retested. Writes a new run and report."""
-    from seccheck.checks.base import ModuleRegistry, installed_modules
-    from seccheck.checks.nuclei import NucleiModule
     from seccheck.models.retest import RetestStatus
-    from seccheck.orchestrator import RetestError, SiteMapMismatchError, load_previous, run_retest
-    from seccheck.recon import ReconLimits
+    from seccheck.runner import StartError, check_registry, previous_run, retest_run, same_site
     from seccheck.safety import ConsoleApprover, NoApprover, SafetyContext
-
-    def fail(e: Exception) -> typer.Exit:
-        typer.secho(str(e), fg=typer.colors.RED, err=True)
-        return typer.Exit(1)
 
     folder = Path(previous) if Path(previous).is_dir() else runs_dir / previous
     try:
-        prev = load_previous(folder)
-    except RetestError as e:
-        raise fail(e) from None
-    scope, env = _scope_for_run(scope_file, env_file)
-    if prev.result.target.rstrip("/") != scope.target.rstrip("/"):
-        raise fail(ValueError(f"run {prev.result.run_id} tested {prev.result.target}, but {scope_file} is for {scope.target}"))
-    registry = ModuleRegistry([
-        NucleiModule(use_nuclei=False) if isinstance(m, NucleiModule) and not nuclei else m for m in installed_modules()])
+        prev = previous_run(folder)
+        scope, env = _scope_for_run(scope_file, env_file)
+        same_site(prev, scope, scope_file)
+    except StartError as e:
+        raise _cannot_start(e) from None
+    registry = check_registry(nuclei=nuclei)
     interactive = prompt and scope.on_doubtful == "ask" and sys.stdin.isatty()
 
     ctx = SafetyContext.create(scope, runs_dir=runs_dir)
@@ -421,14 +411,10 @@ def retest_cmd(
         typer.secho("  doubtful actions will be skipped, and findings that need them can't be retested: nobody is at the terminal "
                     "to approve them", fg=typer.colors.YELLOW)  # fmt: skip
     try:
-        result = asyncio.run(run_retest(
-            ctx, prev, registry=registry, env=env, approver=ConsoleApprover() if interactive else NoApprover(),
-            browser=browser, limits=ReconLimits(max_pages=max_pages),
-        ))  # fmt: skip
-    except (RetestError, SiteMapMismatchError) as e:
-        raise fail(e) from None
-    finally:
-        ctx.close()
+        result = retest_run(ctx, prev, registry=registry, env=env, approver=ConsoleApprover() if interactive else NoApprover(),
+                            browser=browser, max_pages=max_pages)  # fmt: skip
+    except StartError as e:
+        raise _cannot_start(e) from None
 
     rt = result.retest
     assert rt is not None

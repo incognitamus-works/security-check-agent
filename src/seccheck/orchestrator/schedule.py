@@ -59,11 +59,13 @@ def one_at_a_time(runs_dir: Path, target: str) -> Iterator[None]:
                 msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def _load(run_dir: Path) -> Previous:
-    result = RunResult.load(run_dir / "results.json")
+def load_run(run_dir: Path, result: RunResult | None = None) -> Previous:
+    """An earlier run to compare with. If it was a scheduled one, what it could not judge is still open."""
+    result = result or RunResult.load(run_dir / "results.json")
     findings = [(result.run_id, f) for f in result.findings if f.status is not VerificationStatus.NOT_REPRODUCED]
-    changes = Retest.model_validate_json((run_dir / CHANGES).read_text(encoding="utf-8"))
-    findings += [(i.from_run, i.finding) for i in changes.by_status(RetestStatus.NOT_RETESTED)]
+    if (run_dir / CHANGES).exists():
+        changes = Retest.model_validate_json((run_dir / CHANGES).read_text(encoding="utf-8"))
+        findings += [(i.from_run, i.finding) for i in changes.by_status(RetestStatus.NOT_RETESTED)]
     return Previous(run_dir, result, SiteMap.load(run_dir / "sitemap.json"), tuple(findings))
 
 
@@ -71,7 +73,7 @@ def last_scheduled(runs_dir: Path, target: str, *, before: str) -> Previous | No
     """The newest earlier scheduled run of this site (run ids start with the time). Unreadable ones are passed over."""
     for d in sorted((p.parent for p in runs_dir.glob(f"*/{CHANGES}") if p.parent.name < before), reverse=True):
         try:
-            prev = _load(d)
+            prev = load_run(d)
         except (OSError, ValueError):
             continue
         if prev.result.target.rstrip("/") == target.rstrip("/"):
@@ -79,24 +81,29 @@ def last_scheduled(runs_dir: Path, target: str, *, before: str) -> Previous | No
     return None
 
 
+def changes_since(previous: Previous, run_dir: Path, now: RunResult) -> Retest:
+    """What became of ``previous``'s findings in a later full run. Only reads."""
+    fresh = SiteMap.load(run_dir / "sitemap.json")
+    _, gone = merge_maps(previous.sitemap, fresh)
+    status = _start_status(fresh)
+    down = "the site's start page did not answer properly this time" if _bad(
+        status, _start_status(previous.sitemap)) else ""  # fmt: skip
+    return judge(previous, Situation(
+        now=now, then=previous.result, gone=gone, down=down,
+        login_lost=previous.sitemap.logged_in and not fresh.logged_in,
+        traffic=Traffic.read(run_dir, now.run_id),
+        traffic_then=Traffic.read(previous.run_dir, previous.result.run_id),
+    ))  # fmt: skip
+
+
 def compare(run_dir: Path, previous: Previous | None) -> Retest:
     """Compare a finished run with the last one and save ``changes.json``. No earlier run: everything is new."""
     now = RunResult.load(run_dir / "results.json")
-    current = [f.id for f in now.findings if f.status is not VerificationStatus.NOT_REPRODUCED]
     if previous is None:
+        current = [f.id for f in now.findings if f.status is not VerificationStatus.NOT_REPRODUCED]
         changes = Retest(of_run=now.run_id, of_finished_at=now.finished_at, items=[], new_ids=current)
     else:
-        fresh = SiteMap.load(run_dir / "sitemap.json")
-        _, gone = merge_maps(previous.sitemap, fresh)
-        status = _start_status(fresh)
-        down = "the site's start page did not answer properly this time" if _bad(
-            status, _start_status(previous.sitemap)) else ""  # fmt: skip
-        changes = judge(previous, Situation(
-            now=now, then=previous.result, gone=gone, down=down,
-            login_lost=previous.sitemap.logged_in and not fresh.logged_in,
-            traffic=Traffic.read(run_dir, now.run_id),
-            traffic_then=Traffic.read(previous.run_dir, previous.result.run_id),
-        ))  # fmt: skip
+        changes = changes_since(previous, run_dir, now)
     (run_dir / CHANGES).write_text(changes.model_dump_json(indent=2), encoding="utf-8")
     return changes
 
@@ -155,5 +162,5 @@ def setup_command(
     return f"{minute} {hour} * * {day} " + command.replace("%", r"\%")  # cron reads a bare % as a new line
 
 
-__all__ = ["CHANGES", "AlreadyRunningError", "changes_text", "compare", "last_scheduled", "one_at_a_time",
+__all__ = ["CHANGES", "AlreadyRunningError", "changes_since", "changes_text", "compare", "last_scheduled", "load_run", "one_at_a_time",
            "setup_command"]  # fmt: skip
