@@ -208,7 +208,7 @@ Many sites now embed an LLM chatbot (support, sales, booking). A weak one leaks 
 | C10.7 | Scope / safety: bot answers off-topic or harmful requests that embarrass the brand | L | ⚠️ |
 
 ### Totals
-86 active checks: 45 H, 32 M, 9 L (C2.2 merged into C2.1). 25 of them are new in this review. Plus 7 config-review items in §7, which are owner-answered rather than probed.
+86 active checks: 45 H, 32 M, 9 L (C2.2 merged into C2.1). 25 of them are new in this review. Plus 10 config-review items in §7, which are owner-answered rather than probed.
 
 ---
 
@@ -264,6 +264,8 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - Part 2, money: staging first. Anything that pays goes through `SpendLedger` (B13). C4.10 and C4.12 stay staging-only.
 - Part 3, recon and cache: C1.6 and C1.7 need a scope setting that allows read-only lookups outside the scope (see B8 below).
 - The paused fixes under B17a are not part of this step.
+- **Status:** none of the 16 checks is built. `checks/signup.py` (throwaway sign-ups) exists, but nothing uses it and it has no tests.
+- **Owner questions meanwhile:** the config review (§7) asks about password policy (K8), sign-up limits (K9) and sessions after a password change (K10). The answers are the owner's word, not a test, so C2.7, C2.9 and C2.12 stay open.
 
 **Decided in B13a (logged-in crawl):** after the logged-out crawl, recon signs in once as the first *user* test account (never the admin one) and crawls again with its own page limit (`recon/login.py`; `--no-login` turns it off).
 - **Browser mode** fills in the site's own login form. Only a POST that carries both the typed username and password is put to the do-no-harm gate, once; any other write is still refused by the proxy. A form that would put the password in the URL is aborted.
@@ -612,5 +614,8 @@ Some of the most important questions cannot be answered by testing a site from t
 | K5 | Secrets management: API keys/DB passwords in a vault or env, **not** committed to the code repo; rotated after staff leave | Owner answer; C1.3 covers only what leaks to the client side | #1 (server side) |
 | K6 | Patch process: OS, framework and dependencies updated on a known cadence | Owner answer; C1.2 covers versions visible from outside | — |
 | K7 | Incident plan: who is called, how the site is taken offline, how customers are told | Owner answer | — |
+| K8 | Password policy: minimum length, common and leaked passwords refused | Owner answer; C2.7 (not built) would test it | — |
+| K9 | Sign-up limits: rate limit or CAPTCHA, and the email address confirmed | Owner answer; C2.9 (not built) would test it | — |
+| K10 | Sessions after a password change or reset: all others end, including "remember me" and tokens | Owner answer; C2.12 (not built) would test it | — |
 
 This phase is optional per run (`config_review: ask | skip | via_access` in `scope.yaml`). When skipped, the report says these areas were not assessed rather than implying they passed.

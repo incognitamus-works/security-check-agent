@@ -373,7 +373,7 @@ def _ask_config_review():  # noqa: ANN202
 
     from seccheck.models.config_review import DONT_KNOW, QUESTIONS, Answer, ConfigAnswers
 
-    typer.secho("Config review: 7 questions about things a test from outside can't see.", bold=True)
+    typer.secho(f"Config review: {len(QUESTIONS)} questions about things a test from outside can't see.", bold=True)
     typer.echo("Pick a number, or press Enter to leave one unanswered. Don't type passwords or keys.")
     answers: dict[str, Answer | None] = {}
     for q in QUESTIONS.values():
@@ -398,7 +398,7 @@ def _ask_config_review():  # noqa: ANN202
 
 def _config_review(scope: Scope, answers_file: Path | None, *, can_ask: bool):  # noqa: ANN202
     """The run's config review: from the answers file, else from the terminal, else not assessed."""
-    from seccheck.models.config_review import ConfigAnswersError, build_review, load_answers
+    from seccheck.models.config_review import QUESTIONS, ConfigAnswersError, build_review, load_answers
 
     mode = scope.config_review
     if mode == "skip":
@@ -409,7 +409,7 @@ def _config_review(scope: Scope, answers_file: Path | None, *, can_ask: bool):  
         if answers_file is not None:
             return build_review(mode, load_answers(answers_file))
         answers = None
-        if can_ask and typer.confirm("Answer the 7 config review questions now?", default=False):
+        if can_ask and typer.confirm(f"Answer the {len(QUESTIONS)} config review questions now?", default=False):
             answers = _ask_config_review()
         if answers is None:
             typer.secho("  config review: not answered; the report will say so", fg=typer.colors.YELLOW)
