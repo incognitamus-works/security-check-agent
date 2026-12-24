@@ -52,6 +52,7 @@ from seccheck.orchestrator.chains import RULES, ChainRule, find_chains
 from seccheck.recon import run_recon
 from seccheck.recon.sitemap import SiteMap
 from seccheck.safety import HarmGate, SafetyContext, make_http_client
+from seccheck.safety.outside import OutsideClient
 from seccheck.safety.errors import BudgetExceededError, RunStoppedError
 from seccheck.safety.spend import SpendCapError, SpendLedger
 from seccheck.safety.gate import Approver
@@ -111,9 +112,11 @@ class Orchestrator:
 
         evidence = EvidenceStore.for_run(ctx, self.env)
         self.ledger = SpendLedger(ctx, self.gate)
+        outside = OutsideClient(ctx, self._transport)
         try:
             async with make_http_client(ctx, inner=self._transport, tool="checks") as client:
-                rc = RunContext(ctx, self.env, sm, client, self.gate, evidence, purchases=self.ledger)
+                rc = RunContext(ctx, self.env, sm, client, self.gate, evidence, purchases=self.ledger,
+                                outside=outside)  # fmt: skip
                 try:
                     for cid in order:
                         await self._run_check(cid, rc)
@@ -122,6 +125,7 @@ class Orchestrator:
                     # R7.5/R7.6: refund every placed order, also after a stop, a cap or an error.
                     await self.ledger.refund_all()
         finally:
+            await outside.aclose()
             evidence.close()
         if "C8.3" in plan.to_run:
             self._chain()

@@ -27,8 +27,9 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B15 | C10 chatbot checks (prompt injection, data leaks, money promises, cost limits, permissions, output handling, off-topic answers) and the §7 config questionnaire (`seccheck config-review`) | Done (tested on a scripted lab bot, not yet on a real AI model) |
 | B16 | `report.html` (one self-contained file with the evidence inside), a score that orders findings within a severity, and `seccheck retest` (fixed / still present / could not be retested) | Done |
 | B17 | Benchmark on Juice Shop and DVWA: found, missed and false alarms against hand-written answer keys, tracked across versions (`seccheck benchmark`, [scorecard](lab/benchmark/SCORECARD.md)) | Done |
-| B17c | The 16 checks that had no step: accounts and multi-step flows, then money, then recon and cache | In progress |
-| B18+ | Platform modules (C9), and finally — once the backend is complete and functional — a local web console (start a run, watch each section's progress and pass/finding counts, read the final report in-page). C6.4 ReDoS and C6.8 load test left out by design; destructive account deletion (C8.8) left for a throwaway-account test | Planned |
+| B17c | The 16 checks that had no step: accounts and multi-step flows, then money, then recon and cache | In progress (money, recon and cache done; accounts and multi-step flows not built) |
+| B18 | Scheduled runs that say what changed (`seccheck scheduled`, `seccheck schedule`) and PDF reports (`seccheck report <run> --format pdf`); platform modules (C9) and a multi-run dashboard | In progress (C9 and the dashboard not built) |
+| B19 | Finally — once the backend is complete and functional — a local web console (start a run, watch each section's progress and pass/finding counts, read the final report in-page). C6.4 ReDoS and C6.8 load test left out by design; destructive account deletion (C8.8) left for a throwaway-account test | Planned |
 
 ## How it stays safe
 

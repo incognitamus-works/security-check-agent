@@ -89,6 +89,29 @@ class DnsLookup:
                         detail={"answers": len(out)})  # fmt: skip
         return out
 
+    async def exists(self, name: str) -> bool | None:
+        """False if the name does not exist at all (NXDOMAIN); None if the lookup failed."""
+        import dns.asyncresolver
+        import dns.exception
+        import dns.resolver
+
+        ctx = self.rc.safety
+        ctx.kill.check()
+        try:
+            await dns.asyncresolver.resolve(name, "A", lifetime=6.0)
+            found = True
+        except dns.resolver.NXDOMAIN:
+            found = False
+        except dns.resolver.NoAnswer:
+            found = True
+        except dns.exception.DNSException as e:
+            ctx.audit.event(ctx.run_id, "error", tool="dns", check_id=self.check_id, method="A", target=name,
+                            detail=f"{type(e).__name__}: {e}")  # fmt: skip
+            return None
+        ctx.audit.event(ctx.run_id, "dns", tool="dns", check_id=self.check_id, method="A", target=name,
+                        detail={"exists": found})  # fmt: skip
+        return found
+
 
 class MailTlsModule(ProbeModule):
     check_ids = ("C8.4", "C8.5")

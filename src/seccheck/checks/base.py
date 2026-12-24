@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from seccheck.models.scope import Scope
     from seccheck.recon.sitemap import SiteMap
     from seccheck.safety import HarmGate, SafetyContext
+    from seccheck.safety.outside import OutsideClient
     from seccheck.safety.spend import SpendLedger
 
 # Done by the orchestrator itself (it combines other checks' findings), never by a module.
@@ -88,6 +89,7 @@ class RunContext:
     http: httpx.AsyncClient
     gate: HarmGate
     evidence: EvidenceStore
+    outside: OutsideClient | None = None  # the lookups listed under outside_lookups in scope.yaml, nothing else
     purchases: SpendLedger | None = None  # the only way to pay (R7); refunds everything at the end of the run
     scratch: dict[str, object] = field(default_factory=dict)  # modules may share state (e.g. a logged-in session)
     notes: dict[str, list[str]] = field(default_factory=dict)  # check id -> notes for its outcome
@@ -173,6 +175,7 @@ def installed_modules() -> list[CheckModule]:
     from seccheck.checks.availability import AvailabilityModule
     from seccheck.checks.auth import AuthModule
     from seccheck.checks.blind import BlindCallbackModule
+    from seccheck.checks.cache import CacheModule
     from seccheck.checks.chatbot import ChatbotModule
     from seccheck.checks.client_side import ClientSideModule
     from seccheck.checks.data_exposure import DataExposureModule
@@ -181,11 +184,13 @@ def installed_modules() -> list[CheckModule]:
     from seccheck.checks.input_abuse import InputAbuseModule
     from seccheck.checks.mail_tls import MailTlsModule
     from seccheck.checks.money import MoneyModule
+    from seccheck.checks.money_records import MoneyRecordsModule
     from seccheck.checks.nuclei import NucleiModule
+    from seccheck.checks.outside import OutsideModule
     from seccheck.checks.payments import PaymentsModule
     from seccheck.checks.request_forgery import RequestForgeryModule
 
     return [ExposureModule(), NucleiModule(), ClientSideModule(), MailTlsModule(), AuthModule(), AccountModule(),
             AccessControlModule(), MoneyModule(), PaymentsModule(), RequestForgeryModule(), InjectionModule(),
             BlindCallbackModule(), InputAbuseModule(), AvailabilityModule(), DataExposureModule(),
-            ChatbotModule()]
+            ChatbotModule(), MoneyRecordsModule(), OutsideModule(), CacheModule()]
