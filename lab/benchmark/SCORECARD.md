@@ -16,11 +16,9 @@ Issues from: DVWA's module list; every module in its menu is either an issue or 
 |---|---|---|---|---|---|---|---|---|---|---|
 | 2026-12-23 | 0.0.1 `8dee8f9` B17 | 6/18 (33%) | 60% | 4 | 0 | 8 | 2/23 (9%) | 0 | 3045 | 6.1 |
 | 2026-12-23 | 0.0.1 `c0ac4ad` B17a | 8/18 (44%) | 80% | 2 | 0 | 8 | 1/23 (4%) | 0 | 3080 | 5.9 |
+| 2026-12-25 | 0.0.1 `cecb41e` B17c | 8/18 (44%) | 80% | 2 | 0 | 8 | 1/23 (4%) | 0 | 3120 | 4.4 |
 
-Since the run before: 
-- better: now found: Open redirect
-- better: now found: Password change without CSRF protection (a GET form)
-- better: false alarm gone: C8.6 Staging site is indexable by search engines (/)
+Since the run before: no change.
 
 ### Latest run, issue by issue
 
@@ -62,15 +60,10 @@ Issues from: Juice Shop's own challenge list; challenges that use the same vulne
 |---|---|---|---|---|---|---|---|---|---|---|
 | 2026-12-23 | 0.0.1 `8dee8f9` B17 | 9/46 (20%) | 45% | 7 | 4 | 26 | 6/35 (17%) | 0 | 3468 | 10.1 |
 | 2026-12-23 | 0.0.1 `c0ac4ad` B17a | 10/46 (22%) | 50% | 6 | 4 | 26 | 0/30 (0%) | 0 | 3445 | 10.4 |
+| 2026-12-25 | 0.0.1 `cecb41e` B17c | 10/46 (22%) | 50% | 6 | 4 | 26 | 0/36 (0%) | 0 | 3522 | 9.6 |
 
 Since the run before: 
-- better: now found: Redirect allow-list can be bypassed and still lists old addresses
-- better: false alarm gone: C1.2 Technologies detected (/)
-- better: false alarm gone: C2.5 One-time codes can be guessed without limit (/rest/2fa/disable)
-- better: false alarm gone: C8.1 Sensitive fields in an API response: GET /assets/i18n/en.json (/assets/i18n/en.json)
-- better: false alarm gone: C8.1 Sensitive fields in an API response: GET /rest/2fa/status (/rest/2fa/status)
-- better: false alarm gone: C8.3 Admin takeover: default credentials and a reachable admin area (/)
-- better: false alarm gone: C8.6 Staging site is indexable by search engines (/)
+- better: recon misses no longer: OAUTH
 
 ### Latest run, issue by issue
 
@@ -129,5 +122,5 @@ None.
 
 ### Recon
 
-- Features missed: OAUTH, URL_FETCH, XML_INPUT
+- Features missed: URL_FETCH, XML_INPUT
 - Features wrongly seen: OUTGOING_MESSAGES
