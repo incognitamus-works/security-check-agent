@@ -25,6 +25,7 @@ from seccheck.safety.harm import ActionIntent, Effect, Harm, classify
 from seccheck.safety.limits import Budget, KillSwitch, RateLimiter
 from seccheck.safety.net import GuardedTransport, ScopedTcp, TlsResult, make_http_client, tag, tls_handshake
 from seccheck.safety.permits import PermitBook
+from seccheck.safety.websocket import ScopedWebSocket, Upgrade, WebSocketError
 
 __all__ = [
     "BURST_MAX",
@@ -54,9 +55,12 @@ __all__ = [
     "SafetyError",
     "ScopeGuard",
     "ScopedTcp",
+    "ScopedWebSocket",
     "SkipRecord",
     "TlsResult",
     "UngatedActionError",
+    "Upgrade",
+    "WebSocketError",
     "classify",
     "fire_burst",
     "make_http_client",

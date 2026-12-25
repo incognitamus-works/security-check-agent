@@ -28,7 +28,7 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B16 | `report.html` (one self-contained file with the evidence inside), a score that orders findings within a severity, and `seccheck retest` (fixed / still present / could not be retested) | Done |
 | B17 | Benchmark on Juice Shop and DVWA: found, missed and false alarms against hand-written answer keys, tracked across versions (`seccheck benchmark`, [scorecard](lab/benchmark/SCORECARD.md)) | Done |
 | B17c | The 16 checks that had no step: accounts and multi-step flows, then money, then recon and cache | In progress (money, recon and cache done; accounts and multi-step flows not built) |
-| B18 | Scheduled runs that say what changed (`seccheck scheduled`, `seccheck schedule`) and PDF reports (`seccheck report <run> --format pdf`); platform modules (C9) | In progress (C9.1 platform and C9.2 GraphQL built; C9.3 WebSockets not built) |
+| B18 | Scheduled runs that say what changed (`seccheck scheduled`, `seccheck schedule`) and PDF reports (`seccheck report <run> --format pdf`); platform modules (C9) | Done (C9.1 platform, C9.2 GraphQL and C9.3 WebSockets built and tested on mock sites) |
 | B19 | Last: a local web console (`seccheck console`) with a dashboard across runs (start a run, watch each section's progress and pass/finding counts, read the final report in-page). C6.4 ReDoS and C6.8 load test left out by design; destructive account deletion (C8.8) left for a throwaway-account test | Done (same findings as the command line on Juice Shop and DVWA) |
 
 ## How it stays safe
@@ -127,7 +127,7 @@ src/seccheck/
   checks/   check-module interface and registry, applicability planner, and the
             modules: exposure (C1), nuclei (C1.2), client_side (C7), mail_tls (C8.4/C8.5),
             auth (C2) with the gated-login foundation (auth_session), platform (C9.1),
-            graphql (C9.2)
+            graphql (C9.2), websockets (C9.3)
   orchestrator/  run loop, verification, chaining rules (C8.3), advisor and
             untrusted-content fencing (R11)
   evidence/ evidence store with redaction at capture
