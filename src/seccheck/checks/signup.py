@@ -62,6 +62,8 @@ class Signups:
     """What this run signed up so far. Passwords stay in memory."""
 
     sent: int = 0
+    tried: list[Signup] = field(default_factory=list)  # every sign-up that got an answer, for C2.9
+    declined: bool = False  # the expert was asked and said no: don't ask again for the next check
     good: list[Signup] = field(default_factory=list)  # accepted, with a strong password
 
 
@@ -101,12 +103,14 @@ def new_credential(rc: Any, password: str | None = None) -> Credential:
 
 
 async def approve(rc: Any, check_id: str, target: SignupTarget, count: int, why: str) -> bool:
-    return bool(await rc.gate.authorize(ActionIntent(
+    allowed = bool(await rc.gate.authorize(ActionIntent(
         check_id=check_id, method="POST", url=target.url, repeat=count,
         what=f"Create up to {count} throwaway account(s) at our own test address, {why}",
         risk="The accounts can't be deleted from outside, so they stay behind; the site may mail our test address.",
         effects=frozenset({Effect.WRITE, Effect.SEND}), own_test_data=True, reversible=False,
     )))  # fmt: skip
+    state(rc).declined = not allowed
+    return allowed
 
 
 def _fill(name: str, kind: str, value: str, cred: Credential) -> str:
@@ -203,6 +207,8 @@ async def sign_up(rc: Any, check_id: str, target: SignupTarget, cred: Credential
     """One sign-up, sent logged out. The caller holds the permit and has checked ``left``."""
     if (redactor := getattr(rc.evidence, "redactor", None)) is not None:
         redactor.learn(cred.username)
+        if len(cred.password) >= 12:  # one of ours; a weak one under test (C2.7) is an ordinary word or number
+            redactor.learn(cred.password)
     captcha = False
     with isolated_jar(rc):
         if target.page is None:
@@ -225,6 +231,9 @@ async def sign_up(rc: Any, check_id: str, target: SignupTarget, cred: Credential
                  detail=f"HTTP {resp.status_code}")  # fmt: skip
     if out.accepted is None and await works(rc, check_id, cred):
         out.accepted = True
+    state(rc).tried.append(out)
+    if out.accepted and len(cred.password) >= 12:
+        state(rc).good.append(out)
     return out
 
 
@@ -249,10 +258,9 @@ async def throwaway(rc: Any, check_id: str) -> Credential | None:
     if state(rc).good:
         return state(rc).good[0].credential
     target = signup_target(rc)
-    if target is None or left(rc) < 1 or not await approve(rc, check_id, target, 1, "for this check to use"):
+    if target is None or left(rc) < 1 or (state(rc).declined and rc.gate.mode == "ask"):
+        return None
+    if not await approve(rc, check_id, target, 1, "for this check to use"):
         return None
     s = await sign_up(rc, check_id, target, new_credential(rc), "throwaway sign-up")
-    if not s.accepted:
-        return None
-    state(rc).good.append(s)
-    return s.credential
+    return s.credential if s.accepted else None

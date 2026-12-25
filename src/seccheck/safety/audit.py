@@ -35,6 +35,8 @@ _SENSITIVE_PARAM_PARTS = (
     "token", "key", "secret", "pass", "pwd", "auth", "session", "sid", "sig",
     "code", "otp", "jwt", "bearer", "cookie", "credential", "nonce",
 )  # fmt: skip
+# Names a password-change form sent with GET uses for the passwords (Juice Shop: current, new, repeat).
+_SENSITIVE_PARAMS = frozenset({"new", "current", "old", "repeat", "confirm", "conf", "verify", "pin", "state"})
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -86,7 +88,7 @@ def redact_url(url: str) -> str:
     if query:
         pairs = parse_qsl(query, keep_blank_values=True)
         query = urlencode(
-            [(k, "REDACTED" if any(s in k.lower() for s in _SENSITIVE_PARAM_PARTS) else v) for k, v in pairs],
+            [(k, "REDACTED" if k.lower() in _SENSITIVE_PARAMS or any(s in k.lower() for s in _SENSITIVE_PARAM_PARTS) else v) for k, v in pairs],
             safe="/:@",
         )
     return urlunsplit((parts.scheme, netloc, parts.path, query, ""))

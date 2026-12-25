@@ -370,9 +370,11 @@ class AccountModule(CheckModule):
                             "because the reset is never completed)")  # fmt: skip
         return out
 
-    async def _trigger_reset(self, rc: RunContext, url: str, account: Credential, host: str | None) -> httpx.Response | None:
+    async def _trigger_reset(
+        self, rc: RunContext, url: str, account: Credential, host: str | None, check_id: str = "C2.4"
+    ) -> httpx.Response | None:
         intent = ActionIntent(
-            check_id="C2.4", method="POST", url=url,
+            check_id=check_id, method="POST", url=url,
             what=f"Request a password reset for the test account {account.username}",
             risk="Sends a reset email to our own test inbox; the reset is not completed, so the password is unchanged.",
             effects=frozenset({Effect.WRITE, Effect.SEND}), own_test_data=True, reversible=True,
@@ -385,7 +387,7 @@ class AccountModule(CheckModule):
             headers["X-Forwarded-Host"] = host
         try:
             return await rc.http.request("POST", url, json={"email": account.username}, headers=headers,
-                                         follow_redirects=True, extensions=tag("C2.4"))  # fmt: skip
+                                         follow_redirects=True, extensions=tag(check_id))  # fmt: skip
         except (OutOfScopeError, httpx.HTTPError):
             return None
 

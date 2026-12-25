@@ -300,6 +300,20 @@ def js_endpoints(js: str) -> list[JsEndpoint]:
     return [e for (p, meth), e in found.items() if meth or p not in with_method]
 
 
+def is_oauth_start(url: str) -> bool:
+    """An OAuth/OpenID authorization request: it names a client and says what it wants back."""
+    names = {k.lower() for k, _ in parse_qsl(urlsplit(url).query, keep_blank_values=True)}
+    return "client_id" in names and bool(names & {"redirect_uri", "response_type"})
+
+
+_JS_OAUTH_RE = re.compile(r"""["'`](https?://[^"'`\s<>]{8,600}?client_id=[^"'`\s<>]{0,600})""")
+
+
+def js_oauth_links(js: str) -> list[str]:
+    """Authorization addresses written out in a script. The script may add more parameters to them."""
+    return [u for u in dict.fromkeys(_JS_OAUTH_RE.findall(js)) if is_oauth_start(u)]
+
+
 def js_routes(js: str) -> list[str]:
     """Client-side routes (Angular/Vue/React-router ``path: "..."`` entries), without wildcards."""
     out = []
