@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -39,8 +40,16 @@ def permit_key(method: str, url: str) -> PermitKey:
     return (method, scheme, host, port, parts.path or "/", parts.query)
 
 
-def needs_permit(method: str, url: str) -> bool:
-    return method.upper() not in SAFE_METHODS or looks_destructive(url)
+# Headers that ask a framework to treat the request as another method.
+OVERRIDE_HEADERS = ("x-http-method-override", "x-http-method", "x-method-override")
+
+
+def needs_permit(method: str, url: str, headers: Mapping[str, str] | None = None) -> bool:
+    """``headers`` must look names up case-insensitively (httpx's and mitmproxy's do)."""
+    if method.upper() not in SAFE_METHODS or looks_destructive(url):
+        return True
+    asked = [headers[h].strip().upper() for h in OVERRIDE_HEADERS if h in headers] if headers is not None else []
+    return any(m not in SAFE_METHODS for m in asked)
 
 
 @dataclass

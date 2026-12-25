@@ -13,7 +13,9 @@ import httpx
 
 from seccheck.checks.base import CheckModule, FindingDraft, RunContext, VerifyResult
 from seccheck.models.findings import Finding, Severity
-from seccheck.safety import OutOfScopeError, tag
+from seccheck.safety import OutOfScopeError, UngatedActionError, tag
+from seccheck.safety.audit import redact_url
+from seccheck.safety.harm import SAFE_METHODS
 
 Targets = Callable[[str, RunContext], Awaitable[list[str]]]
 Probe = Callable[[str, str, RunContext], Awaitable[list[FindingDraft]]]
@@ -30,13 +32,19 @@ async def fetch(
 ) -> httpx.Response | None:
     """A scoped request for this check. None if it's out of scope or the connection failed.
 
-    The kill switch and the budget still raise, so the orchestrator can stop the run.
+    A GET whose address (or a redirect's) reads like a destructive action is not sent, and the check is marked as
+    not fully judged. The kill switch and the budget still raise, so the orchestrator can stop the run.
     """
     try:
         return await rc.http.request(
             method, url, headers=dict(headers or {}), follow_redirects=follow, extensions=tag(check_id)
         )
     except OutOfScopeError:
+        return None
+    except UngatedActionError:
+        if method.upper() not in SAFE_METHODS:
+            raise  # the check forgot to ask the gate: a bug, not something about the site
+        rc.partial(check_id, f"{redact_url(url)} was not requested: it, or where it redirects, looks state-changing")
         return None
     except httpx.HTTPError:
         return None

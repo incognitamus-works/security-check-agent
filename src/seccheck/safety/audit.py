@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 import threading
 from collections.abc import Sequence
@@ -75,8 +76,22 @@ CREATE TRIGGER IF NOT EXISTS runs_no_delete BEFORE DELETE ON runs
 """
 
 
+# In a path, the part after one of these words is often a one-time token: /reset/<token>, /invite/<token>.
+_TOKEN_WORDS = re.compile(r"(?i)reset|token|verif|confirm|invit|activat|magic|recover|unsubscribe")
+_JWT_RE = re.compile(r"eyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*")
+
+
+def _redact_path(path: str) -> str:
+    out: list[str] = []
+    for seg in path.split("/"):
+        looks_random = len(seg) >= 16 and re.search(r"\d|[a-z][A-Z]", seg) is not None
+        after_word = bool(out) and _TOKEN_WORDS.search(out[-1]) is not None
+        out.append("REDACTED" if _JWT_RE.fullmatch(seg) or (after_word and looks_random) else seg)
+    return "/".join(out)
+
+
 def redact_url(url: str) -> str:
-    """Drop userinfo and blank out query values whose names look secret."""
+    """Drop userinfo and blank out query values whose names look secret, and one-time tokens in the path."""
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -91,7 +106,7 @@ def redact_url(url: str) -> str:
             [(k, "REDACTED" if k.lower() in _SENSITIVE_PARAMS or any(s in k.lower() for s in _SENSITIVE_PARAM_PARTS) else v) for k, v in pairs],
             safe="/:@",
         )
-    return urlunsplit((parts.scheme, netloc, parts.path, query, ""))
+    return urlunsplit((parts.scheme, netloc, _redact_path(parts.path), query, ""))
 
 
 def _now() -> str:

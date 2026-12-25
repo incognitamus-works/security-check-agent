@@ -107,7 +107,7 @@ class ScopeAddon:
             return self._refuse(flow, "blocked", where, str(e))
 
         gate_ref: dict[str, Any] = {}
-        if needs_permit(req.method, req.url):
+        if needs_permit(req.method, req.url, req.headers):
             permit = ctx.permits.consume(req.method, req.url)
             if permit is None:
                 return self._refuse(

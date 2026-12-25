@@ -69,7 +69,7 @@ from seccheck.recon.sitemap import (
 )
 from seccheck.safety.context import SafetyContext
 from seccheck.safety.errors import BudgetExceededError, OutOfScopeError, RunStoppedError, UngatedActionError
-from seccheck.safety.harm import looks_destructive
+from seccheck.safety.harm import looks_destructive, url_words
 from seccheck.safety.net import make_http_client, tag
 from seccheck.safety.permits import needs_permit
 
@@ -289,7 +289,7 @@ class Recon:
             return "looks state-changing: not followed (R8)"
         if needs_permit("GET", url):
             return "would need a do-no-harm permit: not followed"
-        if logged_in and set(re.findall(r"[a-z]+", f"{p.path} {p.query}".lower())) & _ACTION_WORDS:
+        if logged_in and url_words(f"{p.path} {p.query}") & _ACTION_WORDS:
             return "may change the test account: not followed while logged in"
         if _ASSET_RE.search(p.path):
             return "static asset"
