@@ -435,7 +435,7 @@ def test_juice_shop_passive_modules(ctx_factory):
     # AvailabilityModule posts a depth-bomb for C6.3.
     active = ("AuthModule", "AccountModule", "AccessControlModule", "MoneyModule", "PaymentsModule", "MoneyRecordsModule", "CacheModule",
               "RequestForgeryModule", "InputAbuseModule", "DataExposureModule", "AvailabilityModule", "NewAccountModule", "OAuthModule",
-              "FlowStepsModule")  # fmt: skip
+              "FlowStepsModule", "GraphQLModule", "WebSocketModule")  # fmt: skip
     passive = [m for m in installed_modules() if m.name not in active]
     mods = [NucleiModule(use_nuclei=False) if isinstance(m, NucleiModule) else m for m in passive]
     res = run(run_orchestrator(ctx, env=env, browser=False, login=False, registry=ModuleRegistry(mods)))

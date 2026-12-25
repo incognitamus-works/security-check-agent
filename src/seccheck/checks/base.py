@@ -186,15 +186,19 @@ def installed_modules() -> list[CheckModule]:
     from seccheck.checks.mail_tls import MailTlsModule
     from seccheck.checks.money import MoneyModule
     from seccheck.checks.money_records import MoneyRecordsModule
+    from seccheck.checks.graphql import GraphQLModule
     from seccheck.checks.new_accounts import NewAccountModule
     from seccheck.checks.nuclei import NucleiModule
     from seccheck.checks.oauth import OAuthModule
     from seccheck.checks.outside import OutsideModule
     from seccheck.checks.payments import PaymentsModule
+    from seccheck.checks.platform import PlatformModule
     from seccheck.checks.request_forgery import RequestForgeryModule
+    from seccheck.checks.websockets import WebSocketModule
 
     return [ExposureModule(), NucleiModule(), ClientSideModule(), MailTlsModule(), AuthModule(), AccountModule(),
             AccessControlModule(), MoneyModule(), PaymentsModule(), RequestForgeryModule(), InjectionModule(),
             BlindCallbackModule(), InputAbuseModule(), AvailabilityModule(), DataExposureModule(),
             ChatbotModule(), MoneyRecordsModule(), OutsideModule(), CacheModule(),
-            NewAccountModule(), OAuthModule(), FlowStepsModule()]
+            NewAccountModule(), OAuthModule(), FlowStepsModule(),
+            PlatformModule(), GraphQLModule(), WebSocketModule()]

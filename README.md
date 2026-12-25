@@ -28,8 +28,8 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B16 | `report.html` (one self-contained file with the evidence inside), a score that orders findings within a severity, and `seccheck retest` (fixed / still present / could not be retested) | Done |
 | B17 | Benchmark on Juice Shop and DVWA: found, missed and false alarms against hand-written answer keys, tracked across versions (`seccheck benchmark`, [scorecard](lab/benchmark/SCORECARD.md)) | Done |
 | B17c | The 16 checks that had no step: accounts and multi-step flows, then money, then recon and cache | Done |
-| B18 | Scheduled runs that say what changed (`seccheck scheduled`, `seccheck schedule`) and PDF reports (`seccheck report <run> --format pdf`); platform modules (C9) | In progress (C9 not built) |
-| B18a | Review of the whole agent code, including the web console; comes after the remaining checks | Not started |
+| B18 | Scheduled runs that say what changed (`seccheck scheduled`, `seccheck schedule`) and PDF reports (`seccheck report <run> --format pdf`); platform modules (C9) | Done (C9.1 platform, C9.2 GraphQL and C9.3 WebSockets built and tested on mock sites) |
+| B18a | Review of the whole agent code, including the web console; comes after the remaining checks | Done (10 safety-core defects fixed with regression tests; the rest reviewed clean) |
 | B19 | A local web console (`seccheck console`) with a dashboard across runs (start a run, watch each section's progress and pass/finding counts, read the final report in-page). C6.4 ReDoS and C6.8 load test left out by design; destructive account deletion (C8.8) left for a throwaway-account test | Done (same findings as the command line on Juice Shop and DVWA) |
 | B20 | Last: recognise features and risky links on sites that aren't in English. Until then, list delete, cancel and logout addresses of such sites in `excluded_paths` | Not started |
 
@@ -128,7 +128,8 @@ src/seccheck/
             scoped HTTP/TCP, scoping proxy, do-no-harm gate and permits
   checks/   check-module interface and registry, applicability planner, and the
             modules: exposure (C1), nuclei (C1.2), client_side (C7), mail_tls (C8.4/C8.5),
-            auth (C2) with the gated-login foundation (auth_session)
+            auth (C2) with the gated-login foundation (auth_session), platform (C9.1),
+            graphql (C9.2), websockets (C9.3)
   orchestrator/  run loop, verification, chaining rules (C8.3), advisor and
             untrusted-content fencing (R11)
   evidence/ evidence store with redaction at capture
