@@ -26,6 +26,8 @@ import re
 import secrets
 from typing import Any
 
+import httpx
+
 from seccheck.checks._common import origin
 from seccheck.checks.auth_session import (
     Credential,
@@ -41,7 +43,7 @@ from seccheck.checks.auth_session import (
 )
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.models.findings import Finding, Severity
-from seccheck.safety import ActionIntent, Effect
+from seccheck.safety import ActionIntent, Effect, OutOfScopeError, UngatedActionError
 
 # How many failed attempts C2.1 sends before concluding there is no throttling. Kept small on purpose.
 BRUTE_FORCE_ATTEMPTS = 6
@@ -287,7 +289,7 @@ class AuthModule(CheckModule):
                     statuses.append(e.status)
                     throttled = True
                 break
-            except Exception:  # noqa: BLE001 - network hiccup mid-burst: stop and report what we have
+            except (OutOfScopeError, UngatedActionError, httpx.HTTPError):  # stop here and judge what we have
                 break
             statuses.append(resp.status_code)
             if i == 0:

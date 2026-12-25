@@ -90,7 +90,7 @@ class GuardedTransport(httpx.AsyncBaseTransport):
             raise
 
         gate_ref: dict[str, Any] = {}
-        if needs_permit(request.method, url):
+        if needs_permit(request.method, url, request.headers):
             permit = ctx.permits.consume(request.method, url)
             if permit is None:
                 reason = "state-changing request without a permit from the do-no-harm gate (R8)"
@@ -218,6 +218,11 @@ class ScopedTcp:
             ctx.audit.event(ctx.run_id, "refused_budget", **where, detail=str(e))
             raise
         await ctx.limiter.wait()
+        try:  # the kill switch may have been hit while we waited
+            ctx.kill.check()
+        except RunStoppedError as e:
+            ctx.audit.event(ctx.run_id, "refused_stopped", **where, detail=str(e))
+            raise
 
         req_id = ctx.audit.event(
             ctx.run_id, "request", **where, detail={"ip": ip, "payload_bytes": len(payload or b""), **gate_ref}
@@ -329,6 +334,11 @@ async def tls_handshake(
         ctx.audit.event(ctx.run_id, "refused_budget", **where, detail=str(e))
         raise
     await ctx.limiter.wait()
+    try:  # the kill switch may have been hit while we waited
+        ctx.kill.check()
+    except RunStoppedError as e:
+        ctx.audit.event(ctx.run_id, "refused_stopped", **where, detail=str(e))
+        raise
     req_id = ctx.audit.event(ctx.run_id, "request", **where, detail={
         "ip": ip, "verify": verify, "min": getattr(min_version, "name", None), "max": getattr(max_version, "name", None),
     })  # fmt: skip
