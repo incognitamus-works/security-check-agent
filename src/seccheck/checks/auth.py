@@ -14,10 +14,9 @@ Covered here, the production-safer part of C2:
   challenge after repeated failures? Measured against a throwaway identifier so
   the run's own test account is never locked out. Capped and gated.
 
-The rest of C2 (password reset C2.4, OTP C2.5, policy C2.7, OAuth C2.8,
-registration C2.9, change-without-reauth C2.11/C2.12, default accounts C2.13,
-storage inference C2.14) and logout-invalidation are left for a later step; see
-PLAN.md. Every request that writes goes through the gate; the site's responses
+The rest of C2 is in ``account`` (C2.4, C2.5, C2.11, C2.13), ``new_accounts``
+(C2.7, C2.9, C2.12, C2.14) and ``oauth`` (C2.8). Whether a logout ends the
+session isn't tested. Every request that writes goes through the gate; the site's responses
 are quoted as data, never acted on (R11).
 """
 

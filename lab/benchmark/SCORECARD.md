@@ -39,7 +39,7 @@ Since the run before:
 | Blind SQL injection | C5.1 | gap | the page hides database errors; boolean and time-based payloads are not sent on purpose |
 | Stored XSS | C5.2 | gap | not tested on purpose, it would show to real users |
 | DOM XSS | C5.2 | gap | it never reaches the server; needs a browser check |
-| CAPTCHA step can be skipped | C3.5 | gap | C3.5 (multi-step flow bypass) is not built |
+| CAPTCHA step can be skipped | C3.5 | gap | C3.5 needs numbered steps in the address; DVWA keeps the step in a form field of one page |
 | Predictable session ids | none | gap | C2.6 checks cookie flags, not whether an id can be guessed |
 | Content-Security-Policy allows public script hosts | none | gap | C7.1 looks at the home page's policy only, and does not judge which hosts it allows |
 | Token made up by the browser's own JavaScript | none | gap | no check; needs somebody to read the script's logic |
@@ -101,7 +101,7 @@ Since the run before:
 | The admin account has a guessable password | C2.13 | missed |  |
 | Password can be changed without the current one | C2.11 | found |  |
 | Password reset rests on guessable security questions, and its rate limit can be dodged | none | gap | C2.4 judges reset links sent by email, not security questions |
-| Accounts made through Google sign-in get a password anybody can work out | none | gap | C2.8 (OAuth) is not built |
+| Accounts made through Google sign-in get a password anybody can work out | none | gap | C2.8 looks at the sign-in request; it can't sign in at Google, so it never sees the password the account gets |
 | Unsigned and wrongly signed JWTs are accepted | C2.10 | missed |  |
 | Input rules are only in the browser (empty registration, repeated password, zero stars) | none | gap | no check |
 | CAPTCHA can be reused for many posts | none | gap | no check tries a CAPTCHA answer twice |

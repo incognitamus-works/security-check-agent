@@ -93,6 +93,13 @@ class Tech(_M):
     evidence: str
 
 
+class OAuthLink(_M):
+    """An address that starts a sign-in with another service: the provider's own, or one of ours that leads there."""
+
+    url: str
+    source: str  # link: complete, from a page | redirect: ours, leads to a provider | js: may be only the first part
+
+
 class Flow(_M):
     kind: str  # login, registration, password_reset, otp, oauth, basket, checkout, payment, coupon
     pages: list[str] = Field(default_factory=list)
@@ -123,6 +130,7 @@ class SiteMap(_M):
     platforms: list[str] = Field(default_factory=list)
     features: dict[str, list[str]] = Field(default_factory=dict)  # Feature name -> reasons
     flows: list[Flow] = Field(default_factory=list)
+    oauth_links: list[OAuthLink] = Field(default_factory=list)
     robots_disallow: list[str] = Field(default_factory=list)
     external_hosts: list[str] = Field(default_factory=list)
     skipped: list[Skipped] = Field(default_factory=list)

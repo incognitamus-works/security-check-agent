@@ -41,7 +41,9 @@ FEATURE_WORDS: dict[Feature, re.Pattern[str]] = {
     F.REGISTRATION: _kw("register", "registration", "signup", "sign up", "create account", "join"),
     F.PASSWORD_RESET: _kw("forgot password", "forgot", "reset password", "password reset", "recover", "security question", "lost password"),
     F.OTP: _kw("2fa", "two factor", "totp", "otp", "mfa", "verify code"),
-    F.OAUTH: _kw("oauth", "oauth2", "authorize", "sso", "openid", "saml"),
+    F.OAUTH: _kw("oauth", "oauth2", "authorize", "sso", "openid", "saml",
+                 *(f"{how} {who}" for how in ("auth", "login", "signin", "connect")
+                   for who in ("google", "facebook", "apple", "github", "microsoft", "linkedin", "twitter"))),
     F.MULTI_STEP_FLOW: _kw("onboarding", "wizard", "kyc", "step", "approval", "approvals"),
     F.SHARE_LINKS: _kw("share", "invoice", "invoices", "receipt", "receipts", "document", "documents", "download"),
     F.CHECKOUT: _kw("basket", "cart", "checkout", "order", "orders", "payment", "payments", "delivery method", "order summary"),
@@ -188,6 +190,8 @@ def classify(sm: SiteMap, *, js_websocket: bool = False, js_jwt: bool = False, j
             add(F.XML_INPUT, f"{e.label()} returns XML")
         if "websocket" in e.sources:
             add(F.WEBSOCKETS, e.label())
+    for link in sm.oauth_links:
+        add(F.OAUTH, f"sign-in with another service: {link.url.split('?')[0]} ({link.source})")
     if js_websocket:
         add(F.WEBSOCKETS, "JS bundle opens a WebSocket")
     if js_jwt:

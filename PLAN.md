@@ -240,8 +240,8 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B7 | **Orchestrator loop (A1):** plan from site map, run modules, chain findings, verify by re-running each finding; R11 handling | Runs end to end on Juice Shop with no modules and gives a "not applicable" list | Done (loop in code; LLM advisor waits on the model decision) |
 | B8 | **First modules:** C1, C7, C8.4, C8.5 (passive, production-safe) + nuclei wrapper | Finds Juice Shop's exposed files and missing headers | Done (C1.1–C1.5, C1.8, C7.1, C7.3–C7.6, C8.4, C8.5; nuclei in a Docker sandbox) |
 | B9 | **Basic reporter (A6):** Markdown + JSON | A report comes out from B7–B8 | Done (`seccheck report`, written at the end of `seccheck run`; audit log hash chain) |
-| B10 | **C2** authentication (test accounts from environment variables) | Finds Juice Shop's login weaknesses | Done for C2.1, C2.3, C2.6, C2.10 + the gated-login foundation; C2.4/5/7/8/9/11-14 and logged-in crawl carried forward |
-| B11 | **C3** access control | Finds Juice Shop's cross-user data access | Done for C3.1, C3.2, C3.4 (basket IDOR and two user listings found on Juice Shop); C3.3/C3.5/C3.6 and the logged-in browser crawl carried forward |
+| B10 | **C2** authentication (test accounts from environment variables) | Finds Juice Shop's login weaknesses | Done for C2.1, C2.3, C2.6, C2.10 + the gated-login foundation; C2.4/5/7/8/9/11-14 and logged-in crawl carried forward (C2.4/5/11/13: B13a, the rest: B17c) |
+| B11 | **C3** access control | Finds Juice Shop's cross-user data access | Done for C3.1, C3.2, C3.4 (basket IDOR and two user listings found on Juice Shop); C3.3/C3.5/C3.6 and the logged-in browser crawl carried forward (C3.3/C3.6: B13a, C3.5: B17c) |
 | B12 | **C4** money logic on staging with payment test mode | Finds Juice Shop's basket and coupon bugs | Done for C4.0, C4.2, C4.3 (negative/zero/fractional quantities and a coupon endpoint that acts on another account's basket found on Juice Shop); the rest of C4 and the race-burst allowance carried forward |
 | B13 | **R7** production purchases: spend ledger, caps, refunds, reconciliation table | Dry run against a fake shop stays within caps and refunds every order | Done (`SpendLedger`; tested against a fake shop). No shipped check places orders yet |
 | B13a | **Catch-up:** logged-in crawl, then the high-priority checks left over from B8 and B10–B12: C2.4, C2.5, C2.11, C2.13, C3.3, C3.6, C4.1, C4.4, C4.5, C4.6, C4.7, C4.11, C7.2 | The site map includes pages found only after login, and each check has a module tested against a lab target or fake shop | Done: logged-in crawl, form login, the 7 account/access checks (C2.4, C2.5, C2.11, C2.13, C3.3, C3.6, C7.2) and the 6 money checks (C4.1, C4.4, C4.5, C4.6, C4.7, C4.11) with the capped burst allowance |
@@ -249,7 +249,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B15 | **C10** chatbot module + **§7** config questionnaire | Tested against a small chatbot built for the lab | Done: `ChatbotModule` covers C10.1–C10.7, `seccheck config-review` covers K1–K7. The lab bot is scripted, so the checks have not yet met a real language model (see below) |
 | B16 | **Reporter v2:** HTML, severity scoring, `seccheck retest` | A re-test after a fix shows the finding as fixed | Done: `report.html`, `report/score.py`, `seccheck retest` (`orchestrator/retest.py`). Shown on a small shop that gets fixed and on the lab chatbot, weak then hardened; an unfixed DVWA shows nothing as fixed |
 | B17 | **Benchmark:** found vs missed on Juice Shop/DVWA, false-positive rate | Scorecard tracked across versions | Done: `seccheck benchmark` (`lab/benchmark.py`), answer keys and [scorecard](lab/benchmark/SCORECARD.md) in `lab/benchmark/` |
-| B17c | **Remaining checks:** the 16 catalog checks that had no step. Part 1: C2.7, C2.8, C2.9, C2.12, C2.14, C3.5. Part 2: C4.8, C4.9, C4.10, C4.12, C4.13, C4.14, C4.15. Part 3: C1.6, C1.7, C7.7 | Each check has a module tested against a weak and a hardened mock site, and against the lab where a lab target has the feature | In progress |
+| B17c | **Remaining checks:** the 16 catalog checks that had no step. Part 1: C2.7, C2.8, C2.9, C2.12, C2.14, C3.5. Part 2: C4.8, C4.9, C4.10, C4.12, C4.13, C4.14, C4.15. Part 3: C1.6, C1.7, C7.7 | Each check has a module tested against a weak and a hardened mock site, and against the lab where a lab target has the feature | Done |
 | B18 | Later: C9 platform modules, scheduled runs, PDF reports, ~~a hosted multi-run dashboard~~ (moved into B19, local only) | Scheduled runs say what changed, a report comes out as PDF, C9 checks are tested on mock sites | In progress: scheduled runs and PDF reports done; C9 not built |
 | B18a | **Review of the whole agent code** (added 2026-12-24): safety core, recon, all check modules, orchestrator, reports, command line and web console. See "Scope of B18a" | Every file under `src/seccheck` has been reviewed; each problem found is fixed with a test, or listed here with the reason it stays | Not started |
 | B19 | **Local web console with the multi-run dashboard:** start a run, watch it by category, answer approvals, read the report, and compare runs across sites. In four parts (see "Planned for B19") | A run can be started, watched section by section, and its report read, end to end in the browser against a lab target | Done: browser and command-line runs gave the same findings on Juice Shop and DVWA |
@@ -261,13 +261,13 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - C2.4 needs a lab target that sends email, because neither Juice Shop nor DVWA does (from B4).
 - The 16 checks that had no step (C1.6, C1.7, C2.7, C2.8, C2.9, C2.12, C2.14, C3.5, C4.8, C4.9, C4.10, C4.12, C4.13, C4.14, C4.15, C7.7) are now B17c.
 
-**Scope of B17c (remaining checks):** B18 started on 2026-12-24 without part 1, by the owner's decision. C2.7, C2.8, C2.9, C2.12, C2.14 and C3.5 stay unbuilt and open.
+**Scope of B17c (remaining checks):** B18 started on 2026-12-24 without part 1, by the owner's decision. Part 1 followed on 2026-12-25.
 - Part 1, accounts and access: these apply to most sites, so they come first.
 - Part 2, money: staging first. Anything that pays goes through `SpendLedger` (B13). C4.10 and C4.12 stay staging-only.
 - Part 3, recon and cache: C1.6 and C1.7 need a scope setting that allows read-only lookups outside the scope (see B8 below).
 - The paused fixes under B17a are not part of this step.
-- **Status:** parts 2 and 3 are built (10 checks); part 1 (6 checks) is not. `checks/signup.py` (throwaway sign-ups) exists, but nothing uses it and it has no tests.
-- **Owner questions meanwhile:** the config review (§7) asks about password policy (K8), sign-up limits (K9) and sessions after a password change (K10). The answers are the owner's word, not a test, so C2.7, C2.9 and C2.12 stay open.
+- **Status:** all 16 checks are built. Part 1 was tried on the lab on 2026-12-25. Juice Shop: C2.7, C2.9, C2.12 and C2.14 found real weaknesses, confirmed by hand; C2.8 noted the implicit flow in the Google sign-in address; C3.5 found no multi-step flow. DVWA has no sign-up, OAuth or numbered flow, so C2.14 was the only one that ran there, and it could not judge.
+- **Owner questions meanwhile:** the config review (§7) asks about password policy (K8), sign-up limits (K9) and sessions after a password change (K10). The answers are the owner's word, not a test; C2.7, C2.9 and C2.12 now test them where the site has a sign-up.
 
 **Decided in B18 (scheduled runs and PDF):**
 - **`seccheck scheduled`** is an unattended full run (`orchestrator/schedule.py`). It writes `changes.md` and `changes.json`: what is new, gone, still there or could not be judged since the last scheduled run of the same site. It uses the retest's rules, so "gone" means the check really looked again. What couldn't be judged stays on the list for the next run.
@@ -294,6 +294,18 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - The report should say when a site's language isn't covered, so that "not applicable" isn't read as "not there".
 - A word can mean different things in two languages, so the new words must not add false alarms: the benchmark on Juice Shop and DVWA has to stay as good as before.
 - **Open:** which languages come first.
+
+**Decided in B17c part 1 (accounts and access):** `NewAccountModule` (`checks/new_accounts.py`), `OAuthModule` (`checks/oauth.py`), `FlowStepsModule` (`checks/flow_steps.py`).
+- **C2.7, C2.9, C2.12, C2.14** use throwaway accounts from `checks/signup.py`: each approved, at most 10 per run on staging and 3 on production for all checks together. If the expert says no, the next check doesn't ask again.
+- **C2.7** signs up with a strong password first. Only if that works does a refused weak one count as a good policy.
+- **C2.9** makes 5 accounts on staging, 2 on production (too few to say there is no limit, so it is only noted there).
+- **C2.12** only ever changes the password of a throwaway account, never of a configured test account.
+- **C2.14** looks for the account's password, or an unsalted hash of it, in answers, the login token and mail to our inbox. A password that is an ordinary word is not searched for in plain form.
+- **C2.8** reads where a sign-in would go and never contacts the other service. If the site has its own authorization server, it is asked to redirect to `.invalid` addresses. Recon now keeps the addresses that start a sign-in (`oauth_links`).
+- **C3.5** reports only a last step that the site says was accepted. A last page that merely opens is "not assessed".
+- The audit log now hides the values of `new`, `current`, `repeat` and similar parameters: a password-change form sent with GET (C2.11, C2.12) put the test account's password in it.
+
+**Open after B17c part 1:** "remember me" cookies and API keys (C2.12), the OAuth callback and account linking (C2.8), and flows whose steps have neither numbers nor a closing address (C3.5).
 
 **Decided in B17c part 3 (recon and cache):**
 - **`outside_lookups`** in `scope.yaml` is the only exception to R1, and it is off by default. The scope guard is unchanged: a separate client (`safety/outside.py`) allows only the exact URLs built from the setting (one crt.sh search per listed domain, one listing request per listed bucket). It shares the kill switch, DNS pinning, budget, rate limit and audit log, follows no redirects and sends no login. Nothing a page links to can add an address.
@@ -596,7 +608,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - ZAP is still not wired (from B2). Nothing in B8 needed it; add it when a module does (passive scan for C5).
 
 **Carried forward from B10:**
-- B10 covers the production-safer part of C2: C2.1 (login throttling), C2.3 (user enumeration), C2.6 (session-cookie flags and token-in-body), C2.10 (JWT structure). B13a adds C2.4 (password reset), C2.5 (OTP), C2.11 (change without re-auth) and C2.13 (default accounts) in `account.py`. Still not built: C2.7 password policy, C2.8 OAuth/SSO, C2.9 registration abuse, C2.12 token revocation, C2.14 storage inference (their outcomes read "no check module installed for it yet").
+- B10 covers the production-safer part of C2: C2.1 (login throttling), C2.3 (user enumeration), C2.6 (session-cookie flags and token-in-body), C2.10 (JWT structure). B13a adds C2.4 (password reset), C2.5 (OTP), C2.11 (change without re-auth) and C2.13 (default accounts) in `account.py`. B17c adds C2.7 (password policy), C2.8 (OAuth/SSO), C2.9 (registration abuse), C2.12 (token revocation) and C2.14 (storage inference).
 - Login goes through the do-no-harm gate as a write; with the run's own test account it classifies as safe (own test data, reversible), so no prompt. The scoped client's cookie jar carries the session on later requests; `login()` caches one session per account per run (`auth_session.py`).
 - C2.1 floods a *throwaway* identifier, not the real test account, so it never locks the account out. That means it measures endpoint/per-IP throttling, not per-account lockout; per-account lockout needs a separate, carefully ordered probe and is carried forward. C2.1 findings are left unverified (re-running would send another burst).
 - C2.3 compares HTTP status for an existing vs an unknown account on login only; response-body wording and timing-based enumeration, and the registration/reset endpoints, are not compared yet.
@@ -631,7 +643,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 **Decided in B12:** `MoneyModule` covers C4.0, C4.2 and C4.3. C4.0 sends nothing: it lists money flows from the site map and reports non-GET requests whose form/query fields name a price, total, discount, amount, cost or fee. C4.2 logs in one user test account and adds a product to its own basket, first with quantity 1 (shape check, then removed), then with -1, 0 and 1.5. Each accepted item is a finding and is deleted right away. C4.3 logs in both user test accounts and, as A, sends an invalid code (`SECCHECK-INVALID-<hex>`) for A's basket and for B's. Getting the same answer for both is reported as no ownership check. Every add, delete and coupon request is a gated `ActionIntent` (own test data, reversible), and verification runs the check again. Accounts are isolated with B11's `isolated_jar`/`identity_headers`.
 
 **Carried forward from B11:**
-- B13a adds C3.3 (mass assignment) and C3.6 (guessable private links) in `access.py`. C3.5 (multi-step bypass) isn't built; its outcome reads "no check module installed for it yet".
+- B13a adds C3.3 (mass assignment) and C3.6 (guessable private links) in `access.py`. C3.5 (multi-step bypass) came with B17c in `flow_steps.py`.
 - The logged-in crawl (from B10) is still not a browser crawl. C3 instead requests the API listings recon found as each test account and logged out, which covers what C3 needs on Juice Shop. Pages and XHRs that only appear after login (and their ids) are still only known from the JS bundles.
 - Object probes only use ids the test accounts were given: id-like fields in their login response (`bid` → paths with "basket") and items one account lists and the other doesn't. If neither account owns anything (no address, no order), there is nothing to probe. Creating own test data first (an address per account) would be a gated write; not done.
 - An IDOR is called when the other account gets exactly the same JSON as the owner and a logged-out request does not. A site that answers with a partial object, or wraps it differently per caller, is missed (false negative). Writes (edit/delete another account's object) aren't tested at all.
@@ -735,8 +747,8 @@ Some of the most important questions cannot be answered by testing a site from t
 | K5 | Secrets management: API keys/DB passwords in a vault or env, **not** committed to the code repo; rotated after staff leave | Owner answer; C1.3 covers only what leaks to the client side | #1 (server side) |
 | K6 | Patch process: OS, framework and dependencies updated on a known cadence | Owner answer; C1.2 covers versions visible from outside | — |
 | K7 | Incident plan: who is called, how the site is taken offline, how customers are told | Owner answer | — |
-| K8 | Password policy: minimum length, common and leaked passwords refused | Owner answer; C2.7 (not built) would test it | — |
-| K9 | Sign-up limits: rate limit or CAPTCHA, and the email address confirmed | Owner answer; C2.9 (not built) would test it | — |
-| K10 | Sessions after a password change or reset: all others end, including "remember me" and tokens | Owner answer; C2.12 (not built) would test it | — |
+| K8 | Password policy: minimum length, common and leaked passwords refused | Owner answer; C2.7 tests it on sites with a sign-up | — |
+| K9 | Sign-up limits: rate limit or CAPTCHA, and the email address confirmed | Owner answer; C2.9 tests it on sites with a sign-up | — |
+| K10 | Sessions after a password change or reset: all others end, including "remember me" and tokens | Owner answer; C2.12 tests a password change on sites with a sign-up, not "remember me" | — |
 
 This phase is optional per run (`config_review: ask | skip | via_access` in `scope.yaml`). When skipped, the report says these areas were not assessed rather than implying they passed.

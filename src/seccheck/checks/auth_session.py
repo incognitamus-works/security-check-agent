@@ -87,6 +87,7 @@ class Session:
     # Id-like values the login response gave this account (e.g. Juice Shop's basket id "bid").
     # Used by C3 to know which objects belong to which test account; never enumerated past.
     ids: dict[str, str] = field(default_factory=dict)
+    text: str = field(default="", repr=False)  # the login answer's body; kept in memory only (C2.14 searches it)
     confirmed: bool = False  # a page on the site showed us as logged in (form logins only)
 
     @property
@@ -294,7 +295,7 @@ async def send_prepared(rc: Any, check_id: str, cred: Credential, p: PreparedLog
     set_cookies = _set_cookie_flags(*([p.page] if p.page is not None else []), *resp.history, resp)
     return Session(cred, ok=ok, status=resp.status_code, token=token, token_source=source,
                    cookies=cookies, set_cookies=set_cookies, evidence_id=ev, ids=_extract_ids(parsed) if ok else {},
-                   detail=detail, confirmed=ok and p.form is not None)  # fmt: skip
+                   detail=detail, confirmed=ok and p.form is not None, text=resp.text[:200_000] if ok else "")  # fmt: skip
 
 
 def _session_like(name: str) -> bool:
