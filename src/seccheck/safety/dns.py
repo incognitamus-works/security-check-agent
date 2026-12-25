@@ -5,8 +5,8 @@ that same IP. Without this, a host in scope could be re-pointed mid-run (DNS
 rebinding) at an internal address the owner never authorized, such as a cloud
 metadata service or an admin interface on the private network.
 
-Internal addresses (private, loopback, link-local, reserved, multicast,
-unspecified) are refused unless:
+Internal addresses (private, shared, loopback, link-local, reserved, multicast,
+unspecified, also inside an IPv6 address) are refused unless:
 
 * the host is ``localhost`` or an IP literal written into ``allowed_hosts``
   (the operator named it explicitly), or
@@ -41,10 +41,24 @@ async def system_resolver(host: str) -> list[str]:
     return sorted(seen, key=lambda a: ":" in a)
 
 
+# Shared address space (RFC 6598): carrier and cloud networks, including Alibaba Cloud's metadata service.
+_SHARED = ipaddress.ip_network("100.64.0.0/10")
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _inner_ipv4(a: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    """The IPv4 address a gateway would connect to for this IPv6 address: mapped, 6to4 or NAT64."""
+    if a in _NAT64:
+        return ipaddress.IPv4Address(int(a) & 0xFFFFFFFF)
+    return a.ipv4_mapped or a.sixtofour
+
+
 def is_internal(ip: str) -> bool:
     a = ipaddress.ip_address(ip)
-    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped:
-        a = a.ipv4_mapped
+    if isinstance(a, ipaddress.IPv6Address) and (inner := _inner_ipv4(a)) is not None:
+        a = inner
+    if a.version == 4 and a in _SHARED:
+        return True
     return a.is_private or a.is_loopback or a.is_link_local or a.is_reserved or a.is_multicast or a.is_unspecified
 
 

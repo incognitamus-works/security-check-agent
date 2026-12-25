@@ -5,7 +5,7 @@ app: DVWA (security level low)
 source: DVWA's module list; every module in its menu is either an issue or listed under not_issues
 scope: scope.dvwa.yaml
 # Doubtful actions a benchmark run takes without asking. Lab only: `seccheck benchmark` refuses any other machine.
-pre_approved: [C2.1, C2.3, C2.4, C2.5, C2.11, C2.13, C3.3, C5.3, C5.6, C5.8, C5.9, C6.3, C6.5, C8.7]
+pre_approved: [C2.1, C2.3, C2.4, C2.5, C2.11, C2.13, C2.14, C3.3, C3.5, C5.3, C5.6, C5.8, C5.9, C6.3, C6.5, C8.7]
 disabled:
   C5.4: the lab containers can reach the internet, so a real SSRF could leave the lab
   C5.7: the lab containers can reach the internet, so a real XXE could leave the lab
@@ -73,7 +73,7 @@ issues:
     title: CAPTCHA step can be skipped
     refs: [captcha]
     found_by: [{check: C3.5, path: /vulnerabilities/captcha/}]
-    gap: C3.5 (multi-step flow bypass) is not built
+    gap: C3.5 needs numbered steps in the address; DVWA keeps the step in a form field of one page
   - id: weak_id
     title: Predictable session ids
     refs: [weak_id]

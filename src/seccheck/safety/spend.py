@@ -133,6 +133,14 @@ def holds_card_number(payload: Any) -> bool:
     return False
 
 
+def _money(value: Any) -> Decimal:
+    """An amount the site reported. Raises on NaN, infinity and negative amounts, which would break the sums."""
+    amount = Decimal(str(value))
+    if not amount.is_finite() or amount < 0:
+        raise ValueError("not an amount of money")
+    return amount
+
+
 class SpendLedger:
     def __init__(self, ctx: SafetyContext, gate: HarmGate):
         self.ctx = ctx
@@ -196,7 +204,13 @@ class SpendLedger:
                  "it is cancelled and refunded at the end of the run.",
             effects=frozenset({Effect.PAY}), own_test_data=True, reversible=True,
         )  # fmt: skip
-        if not await self.gate.authorize(intent):
+        try:
+            allowed = await self.gate.authorize(intent)
+        except BaseException:  # cancelled while the question was open: nothing was sent
+            order.status = OrderStatus.NOT_PLACED
+            self._event(order, "not placed")
+            raise
+        if not allowed:
             order.status = OrderStatus.NOT_PLACED
             order.problems.append("not sent: the do-no-harm gate did not permit it")
             self._event(order, "not placed")
@@ -204,7 +218,8 @@ class SpendLedger:
 
         try:
             placed = await send(order.note)
-        except Exception as e:
+            charged = _money(placed.charged) if placed is not None else None
+        except BaseException as e:  # also when the run is cancelled: the payment may have gone through
             order.status = OrderStatus.UNKNOWN
             order.problems.append(f"payment request failed mid-way ({type(e).__name__}); check by hand whether "
                                   "it was charged")  # fmt: skip
@@ -215,7 +230,7 @@ class SpendLedger:
             self._event(order, "not placed")
             return order
 
-        order.status, order.site_ref, order.charged = OrderStatus.PLACED, placed.site_ref, Decimal(str(placed.charged))
+        order.status, order.site_ref, order.charged = OrderStatus.PLACED, placed.site_ref, charged
         self._event(order, "placed")
         if order.charged > order.amount:
             order.problems.append(f"charged {order.charged} {currency}, more than the {order.amount} reserved")
@@ -282,14 +297,14 @@ class SpendLedger:
             if o.status is not OrderStatus.PLACED or o.refund is None:
                 continue
             try:
-                got = Decimal(str(await o.refund(o)))
+                got = _money(await o.refund(o))
             except Exception as e:  # noqa: BLE001 - one failed refund must not stop the others
                 o.status = OrderStatus.REFUND_FAILED
                 o.problems.append(f"refund failed ({type(e).__name__}): refund it by hand")
                 self._event(o, "refund failed")
                 continue
             o.refunded = got
-            if got >= (o.charged or o.amount):
+            if got >= (o.charged if o.charged is not None else o.amount):
                 o.status = OrderStatus.REFUNDED
             else:
                 o.status = OrderStatus.PARTLY_REFUNDED

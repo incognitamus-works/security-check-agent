@@ -25,6 +25,7 @@ the gate doesn't work either.
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -103,18 +104,44 @@ def format_request(req: ApprovalRequest) -> str:
 
 
 class ConsoleApprover:
-    """Asks the operator in the terminal. No answer within ``timeout_s`` counts as no."""
+    """Asks the operator in the terminal. No answer within ``timeout_s`` counts as no.
+
+    The line is read in a daemon thread, because reading the terminal can't be cancelled: a question that ran out
+    of time must not keep the program from ending. A line typed between two questions answers neither of them.
+    """
 
     def __init__(self, operator: str = "operator (console)", timeout_s: float = 300.0):
         self._operator = operator
         self._timeout = timeout_s
+        self._reading: list[str | None] | None = None  # filled by the reader thread when a line came in
+
+    def _start_reading(self) -> list[str | None]:
+        if self._reading is not None and not self._reading:
+            return self._reading  # still waiting for the line of a question that ran out of time
+        box: list[str | None] = []
+
+        def read() -> None:
+            try:
+                box.append(input())
+            except (EOFError, OSError, ValueError, RuntimeError):  # no terminal, or it was closed
+                box.append(None)
+
+        self._reading = box
+        threading.Thread(target=read, name="approval-prompt", daemon=True).start()
+        return box
 
     async def ask(self, request: ApprovalRequest) -> ApprovalAnswer | None:
         typer.secho("\n" + format_request(request), fg=typer.colors.YELLOW)
-        prompt = f"Allow this action? Type 'yes' to allow, anything else declines ({self._timeout:g}s): "
+        typer.echo(f"Allow this action? Type 'yes' to allow, anything else declines ({self._timeout:g}s): ", nl=False)
+        box = self._start_reading()
         try:
-            reply = await asyncio.wait_for(asyncio.to_thread(input, prompt), self._timeout)
-        except (TimeoutError, EOFError):
+            async with asyncio.timeout(self._timeout):
+                while not box:
+                    await asyncio.sleep(0.05)
+        except TimeoutError:
+            pass
+        reply = box[0] if box else None
+        if reply is None:
             typer.echo("\nNo answer: the action is skipped.")
             return None
         approved = reply.strip().lower() in ("yes", "y")
@@ -201,16 +228,18 @@ class HarmGate:
 
         req = ApprovalRequest(ctx.run_id, intent, c, ctx.scope.environment.value, target, gate_id)
         ctx.audit.event(ctx.run_id, "approval_requested", **where, ref_id=gate_id)
+        stopped_before = ctx.kill.stopped
         async with self._ask_lock:
             try:
-                answer = await self._approver.ask(req)
+                answer = await self._ask(req, stopped_before=stopped_before)
             except Exception as e:  # noqa: BLE001  a broken prompt is a "no", never a "yes"
                 ctx.audit.event(ctx.run_id, "error", **where, ref_id=gate_id, detail=f"approver failed: {e}")
                 answer = None
         if answer is None:
             ctx.audit.event(ctx.run_id, "approval_unanswered", **where, ref_id=gate_id)
+            stopped = " The run was stopped." if ctx.kill.stopped and not stopped_before else ""
             return self._skip(intent, c, gate_id, target, "skipped_doubtful",
-                              "Approval was requested but not obtained (no answer).")  # fmt: skip
+                              "Approval was requested but not obtained (no answer)." + stopped)  # fmt: skip
         detail = {"by": answer.by, "note": answer.note}
         if not answer.approved:
             ctx.audit.event(ctx.run_id, "approval_declined", **where, ref_id=gate_id, detail=detail)
@@ -218,6 +247,27 @@ class HarmGate:
                               f"Approval was declined by {answer.by}.")  # fmt: skip
         ctx.audit.event(ctx.run_id, "approval_granted", **where, ref_id=gate_id, detail=detail)
         return self._allow(intent, c, gate_id, by=answer.by)
+
+    async def _ask(self, req: ApprovalRequest, *, stopped_before: bool) -> ApprovalAnswer | None:
+        """The expert's answer. Stopping the run (Ctrl+C, stop file) withdraws the question.
+
+        A question asked after the stop is about cleaning up, so it stays open.
+        """
+        if stopped_before:
+            return await self._approver.ask(req)
+        if self._ctx.kill.stopped:  # stopped while waiting for another question
+            return None
+        asking = asyncio.ensure_future(self._approver.ask(req))
+        try:
+            while not asking.done():
+                await asyncio.wait({asking}, timeout=0.2)
+                if not asking.done() and self._ctx.kill.stopped:
+                    return None
+            return asking.result()
+        finally:
+            if not asking.done():
+                asking.cancel()
+                await asyncio.gather(asking, return_exceptions=True)
 
     # -- outcomes --------------------------------------------------------------
 

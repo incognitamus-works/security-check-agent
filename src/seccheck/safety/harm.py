@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import IntEnum, StrEnum
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urlsplit
 
 from seccheck.models.checks import CATALOG, ProdMode
 from seccheck.models.scope import Environment, Scope
@@ -38,6 +38,7 @@ DESTRUCTIVE_WORDS = frozenset({
 })  # fmt: skip
 
 _WORD_RE = re.compile(r"[a-z]+")
+_CAMEL_RE = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
 
 class Harm(IntEnum):
@@ -95,14 +96,25 @@ class Classification:
         self.reasons.append(f"{level.label}: {reason}")
 
 
+def url_words(text: str) -> set[str]:
+    """The lower-case words of a path or query, the way a server may read them.
+
+    Percent-encoding is undone (``%64elete``, also twice), and ``deleteAccount`` gives "delete" and "account"
+    as well as "deleteaccount".
+    """
+    seen = [text]
+    while len(seen) < 4 and (plain := unquote_plus(seen[-1])) != seen[-1]:
+        seen.append(plain)
+    return {w for t in seen for form in (t, _CAMEL_RE.sub(" ", t)) for w in _WORD_RE.findall(form.lower())}
+
+
 def looks_destructive(url: str) -> bool:
     """True if any word in the URL path or query names a destructive action."""
     try:
         parts = urlsplit(url)
     except ValueError:
         return True
-    words = set(_WORD_RE.findall((parts.path + " " + parts.query).lower()))
-    return bool(words & DESTRUCTIVE_WORDS)
+    return bool(url_words(f"{parts.path} {parts.query}") & DESTRUCTIVE_WORDS)
 
 
 def effective_effects(intent: ActionIntent) -> frozenset[Effect]:

@@ -51,7 +51,7 @@ from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 import httpx
 
-from seccheck.evidence.redact import Redactor
+from seccheck.evidence.redact import PLACEHOLDER_RE, Redactor
 from seccheck.recon import features as feat
 from seccheck.recon import login as signin
 from seccheck.recon import parse
@@ -60,6 +60,7 @@ from seccheck.recon.sitemap import (
     Endpoint,
     Form,
     FormField,
+    OAuthLink,
     Page,
     Script,
     SiteMap,
@@ -68,7 +69,7 @@ from seccheck.recon.sitemap import (
 )
 from seccheck.safety.context import SafetyContext
 from seccheck.safety.errors import BudgetExceededError, OutOfScopeError, RunStoppedError, UngatedActionError
-from seccheck.safety.harm import looks_destructive
+from seccheck.safety.harm import looks_destructive, url_words
 from seccheck.safety.net import make_http_client, tag
 from seccheck.safety.permits import needs_permit
 
@@ -288,7 +289,7 @@ class Recon:
             return "looks state-changing: not followed (R8)"
         if needs_permit("GET", url):
             return "would need a do-no-harm permit: not followed"
-        if logged_in and set(re.findall(r"[a-z]+", f"{p.path} {p.query}".lower())) & _ACTION_WORDS:
+        if logged_in and url_words(f"{p.path} {p.query}") & _ACTION_WORDS:
             return "may change the test account: not followed while logged in"
         if _ASSET_RE.search(p.path):
             return "static asset"
@@ -378,6 +379,8 @@ class Recon:
             return None
         except (OutOfScopeError, UngatedActionError) as e:
             st.sm.skipped.append(Skipped(url=self.redactor.url(url), reason=self.redactor.text(str(e))[:300]))
+            if "client_id=" in str(e):  # it sent us on to a sign-in service, which is off scope
+                self._oauth(st, url, "redirect")
             return None
         except httpx.HTTPError as e:
             st.sm.notes.append(f"{self.redactor.url(url)}: {type(e).__name__}")
@@ -440,10 +443,18 @@ class Recon:
         for src in page.scripts:
             await self._script(client, st, src)
         for link in page.links:
+            if parse.is_oauth_start(link):
+                self._oauth(st, link, "link")
             if parse.names_redirect(link) and self.ctx.guard.check_url(link):
                 self._endpoint(st, "GET", link, "html")  # visiting it only records where it leads, not the link itself
             self._enqueue(st, link, depth + 1, "link")
         self._enqueue_routes(st)
+
+    def _oauth(self, st: _State, url: str, source: str) -> None:
+        # A placeholder holds a "#", which would cut off every parameter after it.
+        link = OAuthLink(url=PLACEHOLDER_RE.sub("redacted", self.redactor.url(url)), source=source)
+        if link not in st.sm.oauth_links and len(st.sm.oauth_links) < 20:
+            st.sm.oauth_links.append(link)
 
     def _form(self, st: _State, pf: parse.ParsedForm, page_url: str) -> None:
         form = Form(
@@ -495,6 +506,8 @@ class Recon:
         for e in eps:
             ep = self._endpoint(st, e.method, origin + e.path.replace("{param}", "%7Bparam%7D"), "js")
             ep.body_params += [b for b in e.body if b not in ep.body_params]
+        for url in parse.js_oauth_links(js):
+            self._oauth(st, url, "js")
         routes = parse.js_routes(js)
         for r in routes:
             if r not in st.routes_raw:
@@ -635,6 +648,8 @@ class Recon:
                     feat.tech_from_headers(resp.headers, lambda n, ev: feat.merge_tech(st.sm.tech, n, ev))
                 final = page.url
                 if not self.ctx.guard.check_url(final):
+                    if parse.is_oauth_start(final):
+                        self._oauth(st, url, "redirect")
                     st.sm.skipped.append(Skipped(url=self.redactor.url(url), reason="navigated off scope"))
                     continue
                 html = await page.content()

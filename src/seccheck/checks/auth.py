@@ -14,10 +14,9 @@ Covered here, the production-safer part of C2:
   challenge after repeated failures? Measured against a throwaway identifier so
   the run's own test account is never locked out. Capped and gated.
 
-The rest of C2 (password reset C2.4, OTP C2.5, policy C2.7, OAuth C2.8,
-registration C2.9, change-without-reauth C2.11/C2.12, default accounts C2.13,
-storage inference C2.14) and logout-invalidation are left for a later step; see
-PLAN.md. Every request that writes goes through the gate; the site's responses
+The rest of C2 is in ``account`` (C2.4, C2.5, C2.11, C2.13), ``new_accounts``
+(C2.7, C2.9, C2.12, C2.14) and ``oauth`` (C2.8). Whether a logout ends the
+session isn't tested. Every request that writes goes through the gate; the site's responses
 are quoted as data, never acted on (R11).
 """
 
@@ -26,6 +25,8 @@ from __future__ import annotations
 import re
 import secrets
 from typing import Any
+
+import httpx
 
 from seccheck.checks._common import origin
 from seccheck.checks.auth_session import (
@@ -42,7 +43,7 @@ from seccheck.checks.auth_session import (
 )
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.models.findings import Finding, Severity
-from seccheck.safety import ActionIntent, Effect
+from seccheck.safety import ActionIntent, Effect, OutOfScopeError, UngatedActionError
 
 # How many failed attempts C2.1 sends before concluding there is no throttling. Kept small on purpose.
 BRUTE_FORCE_ATTEMPTS = 6
@@ -288,7 +289,7 @@ class AuthModule(CheckModule):
                     statuses.append(e.status)
                     throttled = True
                 break
-            except Exception:  # noqa: BLE001 - network hiccup mid-burst: stop and report what we have
+            except (OutOfScopeError, UngatedActionError, httpx.HTTPError):  # stop here and judge what we have
                 break
             statuses.append(resp.status_code)
             if i == 0:

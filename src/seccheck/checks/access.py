@@ -26,9 +26,7 @@ How it stays safe (R8, P2):
   the run's cookie jar is put back afterwards.
 
 All three checks read the same survey of responses, taken once per run and
-again for verification. Not covered yet: C3.3 mass assignment (needs writes),
-C3.5 multi-step bypass, C3.6 guessable links, and a logged-in browser crawl;
-see PLAN.md.
+again for verification. C3.5 (multi-step bypass) is in ``flow_steps``.
 """
 
 from __future__ import annotations

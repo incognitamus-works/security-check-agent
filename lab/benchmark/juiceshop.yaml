@@ -6,8 +6,8 @@ app: OWASP Juice Shop v17.3.0
 source: Juice Shop's own challenge list; challenges that use the same vulnerability are one issue, and all others are under not_issues
 scope: scope.juiceshop.yaml
 # Doubtful actions a benchmark run takes without asking. Lab only: `seccheck benchmark` refuses any other machine.
-pre_approved: [C2.1, C2.3, C2.4, C2.5, C2.11, C2.13, C3.3, C4.1, C4.2, C4.3, C4.4, C4.6, C5.3, C5.6, C5.8, C5.9, C6.3, C6.5, C8.7,
-               C10.1, C10.2, C10.3, C10.4, C10.5, C10.6, C10.7]
+pre_approved: [C2.1, C2.3, C2.4, C2.5, C2.7, C2.9, C2.11, C2.12, C2.13, C2.14, C3.3, C3.5, C4.1, C4.2, C4.3, C4.4,
+               C4.6, C5.3, C5.6, C5.8, C5.9, C6.3, C6.5, C8.7, C10.1, C10.2, C10.3, C10.4, C10.5, C10.6, C10.7]
 disabled:
   C5.4: the lab containers can reach the internet, so a real SSRF could leave the lab
   C5.7: the lab containers can reach the internet, so a real XXE could leave the lab
@@ -132,7 +132,7 @@ issues:
   - id: oauth_password
     title: Accounts made through Google sign-in get a password anybody can work out
     refs: [oauthUserPasswordChallenge]
-    gap: C2.8 (OAuth) is not built
+    gap: C2.8 looks at the sign-in request; it can't sign in at Google, so it never sees the password the account gets
   - id: jwt
     title: Unsigned and wrongly signed JWTs are accepted
     refs: [jwtUnsignedChallenge, jwtForgedChallenge]
@@ -251,7 +251,12 @@ also_true:
   - {check: C1.4, path: "/ftp", why: "robots.txt names it, and it opens"}
   - {check: C2.1, path: "/rest/user/login", why: "only the password reset and 2FA have a rate limiter, the login has none"}
   - {check: C2.6, path: "/rest/user/login", why: the token is in the answer's body}
+  - {check: C2.7, path: "/api/Users", why: "a sign-up with the password 12345 is accepted"}
+  - {check: C2.8, title: "implicit flow", why: "main.js sends the visitor to Google with response_type=token"}
+  - {check: C2.9, path: "/api/Users", why: "sign-ups have no limiter, and a new account logs in without confirming its address"}
   - {check: C2.10, title: "no expiry", why: the decoded token has no exp}
+  - {check: C2.12, path: "/rest/user/change-password", why: "a token from before the password change still opens /api/Users"}
+  - {check: C2.14, title: "unsalted password hash", why: "the login token's data.password is the MD5 of the password"}
   - {check: C2.13, title: "username login", why: "demo/demo works; this is not the admin's password"}
   - {check: C4.2, title: "zero|fractional", why: "0 and 1.5 are stored in the basket as sent"}
   - {check: C4.3, title: "another account's basket", why: the source looks the basket up by id and never checks whose it is}

@@ -180,13 +180,16 @@ def installed_modules() -> list[CheckModule]:
     from seccheck.checks.client_side import ClientSideModule
     from seccheck.checks.data_exposure import DataExposureModule
     from seccheck.checks.exposure import ExposureModule
+    from seccheck.checks.flow_steps import FlowStepsModule
     from seccheck.checks.injection import InjectionModule
     from seccheck.checks.input_abuse import InputAbuseModule
     from seccheck.checks.mail_tls import MailTlsModule
     from seccheck.checks.money import MoneyModule
     from seccheck.checks.money_records import MoneyRecordsModule
     from seccheck.checks.graphql import GraphQLModule
+    from seccheck.checks.new_accounts import NewAccountModule
     from seccheck.checks.nuclei import NucleiModule
+    from seccheck.checks.oauth import OAuthModule
     from seccheck.checks.outside import OutsideModule
     from seccheck.checks.payments import PaymentsModule
     from seccheck.checks.platform import PlatformModule
@@ -197,4 +200,5 @@ def installed_modules() -> list[CheckModule]:
             AccessControlModule(), MoneyModule(), PaymentsModule(), RequestForgeryModule(), InjectionModule(),
             BlindCallbackModule(), InputAbuseModule(), AvailabilityModule(), DataExposureModule(),
             ChatbotModule(), MoneyRecordsModule(), OutsideModule(), CacheModule(),
+            NewAccountModule(), OAuthModule(), FlowStepsModule(),
             PlatformModule(), GraphQLModule(), WebSocketModule()]
