@@ -332,6 +332,7 @@ The rest of the agent was reviewed without further code changes. Notably solid: 
 - **What a site answers** (refused, too many tries, completed, held for review) is translated the same way before it is judged. The chatbot is still asked in English; its answers are understood in the covered languages.
 - **Words with two meanings:** "račun" is an invoice or an account, so an id is never put into such an address. A field called `sifra` or `clave` is not reported as a leaked password, because in a shop it is usually an article number.
 - **Report:** if pages are in another language, "Check coverage" and the crawl notes say so, name it, and advise `excluded_paths`. The language is told from the page's text first, then from `<html lang>`, because many sites keep the `en` of their template.
+- **Benchmark (2026-12-26):** no change on Juice Shop or DVWA compared with B17c: the same issues found, no new false alarms.
 
 **Open after B20:**
 - Tried on mock sites only. A real shop will use words that aren't in the tables; add them there.
