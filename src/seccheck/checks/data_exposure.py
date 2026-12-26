@@ -40,6 +40,7 @@ from seccheck.checks.auth_session import (
     login_isolated,
 )
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
+from seccheck.language import english_name, english_words
 from seccheck.models.findings import Finding, Severity
 from seccheck.models.scope import Environment
 from seccheck.safety.dns import is_internal
@@ -66,6 +67,9 @@ PII_KEYS = frozenset(_norm(k) for k in (
     "pan", "cvv", "cvc", "iban", "passport", "passportnumber", "driverslicense", "dateofbirth", "dob",
 ))  # fmt: skip
 
+# In shop data these are usually an article number or a lookup key, not a password.
+_TWO_MEANINGS = frozenset({"sifra", "sifre", "clave"})
+
 # Document content-types that mean "this is a downloadable data file".
 _DOC_TYPES = ("text/csv", "application/csv", "application/vnd.ms-excel", "spreadsheet",
               "application/pdf", "application/octet-stream", "application/zip")  # fmt: skip
@@ -89,7 +93,7 @@ SENSITIVE_PATH_WORDS = frozenset({
 
 
 def _words(text: str) -> set[str]:
-    return {w for w in re.split(r"[^a-z0-9]+", text.lower()) if w}
+    return {w for w in re.split(r"[^a-z0-9]+", text.lower()) if w} | english_words(text)
 
 
 def _is_label_catalogue(obj: object) -> bool:
@@ -138,6 +142,8 @@ def scan_sensitive(obj: object, path: str = "") -> tuple[set[str], set[str]]:
             for k, v in o.items():
                 if v:  # non-empty value only
                     n = _norm(str(k))
+                    if n not in SECRET_KEYS | PII_KEYS | _TWO_MEANINGS:
+                        n = english_name(str(k)) or n
                     if n in SECRET_KEYS:
                         if not _is_pending_setup(o, str(k), path):
                             secrets_found.add(str(k))

@@ -28,6 +28,7 @@ import re
 from urllib.parse import urlsplit
 
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
+from seccheck.language import answer
 from seccheck.models.findings import Finding, Severity
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, ScopedWebSocket, WebSocketError
 
@@ -175,7 +176,7 @@ class WebSocketModule(CheckModule):
         if reply is None:
             rc.note("C9.3", "the server did not answer a message from an unauthenticated client (it may drop or ignore it)")
             return []
-        if _REFUSAL.search(reply[:2000]):
+        if _REFUSAL.search(answer(reply[:2000])):
             rc.note("C9.3", "the server answered a message from an unauthenticated client with what looks like a refusal (good)")
             return []
         ev = rc.evidence.record_note(f"reply to an unauthenticated WebSocket message ({len(reply)} chars)",

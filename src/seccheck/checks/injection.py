@@ -52,6 +52,7 @@ from seccheck.checks._common import fetch, origin, record
 from seccheck.checks.auth_session import credentials, identity_headers, isolated_jar, login_isolated
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.checks.live_form import form_extras
+from seccheck.language import with_english
 from seccheck.models.findings import Finding, Severity
 from seccheck.recon.sitemap import Form
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
@@ -203,7 +204,7 @@ def post_form_targets(rc: RunContext) -> list[Target]:
         if set(f.kinds) - {"search"} or any(x.type in ("password", "file", "textarea", "email") for x in f.fields):
             continue
         names = _text_fields(f)
-        if not names or looks_destructive(f.action) or any(_CONTENT_FIELD.search(n) for n in names):
+        if not names or looks_destructive(f.action) or any(_CONTENT_FIELD.search(with_english(n)) for n in names):
             continue
         out.append(Target(f.action, tuple(names[:MAX_POST_PARAMS]), "form", "POST", f))
     return out[:MAX_POST_FORMS]

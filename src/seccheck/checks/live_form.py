@@ -14,6 +14,7 @@ from urllib.parse import urljoin, urlsplit
 
 from seccheck.checks._common import fetch
 from seccheck.checks.login_form import _FormReader
+from seccheck.language import english_words
 from seccheck.safety.harm import DESTRUCTIVE_WORDS
 
 # Button or hidden-field wording that means submitting the form does something, even if it is a GET form.
@@ -29,8 +30,8 @@ def _path(url: str) -> str:
 
 
 def _words(text: str) -> set[str]:
-    """Lower-case words, also split at camelCase and underscores."""
-    return set(re.findall(r"[a-z]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", text).lower()))
+    """Lower-case words, also split at camelCase and underscores, and the English for foreign ones."""
+    return set(re.findall(r"[a-z]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", text).lower())) | english_words(text)
 
 
 async def form_extras(

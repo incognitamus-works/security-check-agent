@@ -252,6 +252,8 @@ def render_html(r: Report, bodies: Mapping[str, EvidenceBody] | None = None) -> 
 
     out.append('<h2 id="coverage">Check coverage</h2><p>A check that didn\'t run is not a pass: it means the site had nothing for '
                "it to test, it was turned off, the environment doesn't allow it, or it isn't built yet. The reason says which.</p>")  # fmt: skip
+    if r.recon.language_note:
+        out.append(f"<p><strong>{_e(r.recon.language_note)}</strong></p>")
     for cat in r.coverage:
         if not cat.checks:
             continue

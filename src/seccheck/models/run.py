@@ -40,6 +40,7 @@ class ReconSummary(BaseModel):
     notes: list[str] = Field(default_factory=list)
     logged_in: bool = False  # recon also crawled signed in as a user test account
     login_only_pages: int = 0
+    language_note: str = ""  # part of the site is in a language the word lists don't cover
 
 
 class AuditHeadRef(BaseModel):

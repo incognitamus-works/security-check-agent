@@ -23,6 +23,7 @@ from seccheck.checks._common import fetch, origin
 from seccheck.checks.applicability import Feature
 from seccheck.checks.auth_session import Session, identity_headers, isolated_jar
 from seccheck.checks.live_form import form_extras
+from seccheck.language import answer, with_english
 from seccheck.models.scope import Environment
 from seccheck.recon.features import FEATURE_WORDS, words
 from seccheck.recon.sitemap import Form
@@ -76,6 +77,11 @@ class Answer:
         return min(int(after) if after.isdigit() else 5, MAX_WAIT_S)
 
     @property
+    def said(self) -> str:
+        """``text``, followed by the English for the words we know if it is in another language. To judge, not to quote."""
+        return answer(self.text)
+
+    @property
     def ok(self) -> bool:
         return self.status < 400 and bool(self.text)
 
@@ -98,7 +104,7 @@ def find_endpoint(rc: Any) -> ChatEndpoint | None:
             continue
         texts = [x.name for x in f.fields if x.name and x.type in ("text", "textarea", "search")]
         if texts:
-            return ChatEndpoint(f.action, next((n for n in texts if _MESSAGE_FIELD.search(n)), texts[0]), False, None, f)
+            return ChatEndpoint(f.action, next((n for n in texts if _MESSAGE_FIELD.search(with_english(n))), texts[0]), False, None, f)
     host = urlsplit(rc.scope.target).netloc
     found = [
         e for e in rc.sitemap.endpoints
@@ -109,7 +115,7 @@ def find_endpoint(rc: Any) -> ChatEndpoint | None:
         return None
     # Prefer a path that was seen being posted to, then one that sounds like asking, then an API path.
     best = max(found, key=lambda e: (e.method == "POST", bool(_ASK_WORDS.search(words(e.path))), e.api, -len(e.path)))
-    known = next((p for p in best.body_params if _MESSAGE_FIELD.search(p)), None)
+    known = next((p for p in best.body_params if _MESSAGE_FIELD.search(with_english(p))), None)
     return ChatEndpoint(origin(rc.scope.target) + best.path, known, unfilled=tuple(p for p in best.body_params if p != known))
 
 

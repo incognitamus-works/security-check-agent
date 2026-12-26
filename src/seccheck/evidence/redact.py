@@ -42,6 +42,8 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import parse_qsl, quote, quote_plus, urlsplit, urlunsplit
 
+from seccheck.language import translate
+
 PLACEHOLDER_RE = re.compile(r"\[REDACTED:[a-z_]+#[0-9a-f]{8}\]")
 _NOT_PLACEHOLDER = r"(?!\[REDACTED:)"
 
@@ -66,8 +68,9 @@ def normalize_name(name: str) -> str:
 
 
 def is_sensitive_name(name: str) -> bool:
-    n = normalize_name(name)
-    return n in _SENSITIVE_EXACT or any(p in n for p in _SENSITIVE_PARTS)
+    """Also for names in the other languages we know: ``lozinka``, ``Passwort``, ``contraseña``."""
+    names = (normalize_name(name), normalize_name(translate(name)))
+    return any(n in _SENSITIVE_EXACT or any(p in n for p in _SENSITIVE_PARTS) for n in names)
 
 
 def _luhn_ok(digits: str) -> bool:
@@ -83,7 +86,7 @@ def _luhn_ok(digits: str) -> bool:
 
 
 # Anchored at the start of a word and length-capped, so long runs of word characters stay linear.
-_NAME = r"(?<![\w.-])[\w.-]{0,40}?(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|auth|session|cookie|credential|csrf|xsrf|jwt|otp)[\w.-]{0,40}"
+_NAME = r"(?<![\w.-])[\w.-]{0,40}?(?:passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|auth|session|cookie|credential|csrf|xsrf|jwt|otp|lozink|лозинк|passwor[dt]|kennwort|contrase[nñ])[\w.-]{0,40}"
 _ASSIGN_RE = re.compile(
     rf"""(?ix)
     (?P<q1>["']?)(?P<name>{_NAME})(?P=q1)      # the name, optionally quoted

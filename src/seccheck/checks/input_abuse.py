@@ -54,6 +54,7 @@ from seccheck.checks._common import fetch, origin
 from seccheck.checks.auth_session import credentials, identity_headers, isolated_jar, login_isolated
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.checks.live_form import form_extras
+from seccheck.language import answer, with_english
 from seccheck.models.findings import Finding, Severity
 from seccheck.models.scope import Environment
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
@@ -259,7 +260,7 @@ class InputAbuseModule(CheckModule):
             if f.method.upper() != "POST" or not f.action or not f.action.startswith(base):
                 continue
             names = [fld.name for fld in f.fields if fld.name]
-            looks_mail = (set(f.kinds) & kinds) or any(_RECIPIENT_FIELD.search(n) for n in names)
+            looks_mail = (set(f.kinds) & kinds) or any(_RECIPIENT_FIELD.search(with_english(n)) for n in names)
             if looks_mail and names:
                 return f.action, names
         return None
@@ -289,9 +290,9 @@ class InputAbuseModule(CheckModule):
         bcc = TestInbox.address(f"c5.8-bcc-{token}", domain)
         marker = f"https://seccheck-test.invalid/{token}"  # an attacker-style link that can never resolve
         params: dict[str, str] = {}
-        header_field = next((n for n in names if _HEADER_FIELD.search(n)), None)
-        recipient_field = next((n for n in names if _RECIPIENT_FIELD.search(n)), None)
-        body_field = next((n for n in names if _BODY_FIELD.search(n)), None)
+        header_field = next((n for n in names if _HEADER_FIELD.search(with_english(n))), None)
+        recipient_field = next((n for n in names if _RECIPIENT_FIELD.search(with_english(n))), None)
+        body_field = next((n for n in names if _BODY_FIELD.search(with_english(n))), None)
         for n in names:
             params[n] = "SecCheck test"
         if recipient_field:
@@ -453,9 +454,9 @@ class InputAbuseModule(CheckModule):
         target = TestInbox.address(f"c6.5-{token}", domain)  # one address, ours
         n = SEND_PROBES_PROD if rc.scope.environment is Environment.PRODUCTION else SEND_PROBES_STAGING
         params = {nm: "SecCheck test" for nm in names}
-        if recipient_field := next((nm for nm in names if _RECIPIENT_FIELD.search(nm)), None):
+        if recipient_field := next((nm for nm in names if _RECIPIENT_FIELD.search(with_english(nm))), None):
             params[recipient_field] = target
-        if body_field := next((nm for nm in names if _BODY_FIELD.search(nm)), None):
+        if body_field := next((nm for nm in names if _BODY_FIELD.search(with_english(nm))), None):
             params[body_field] = f"SecCheck bombing probe {token}"
         before = {m.id for m in await inbox.messages(target)}
         intent = ActionIntent(
@@ -515,10 +516,10 @@ class InputAbuseModule(CheckModule):
             names = [fld.name for fld in f.fields if fld.name]
             if not names:
                 continue
-            is_content = bool(set(f.kinds) & _CONTENT_KINDS) or any(_CONTENT_FIELD.search(n) for n in names)
-            is_mail = any(_RECIPIENT_FIELD.search(n) for n in names)  # leave message/mail forms to C5.8/C6.5
+            is_content = bool(set(f.kinds) & _CONTENT_KINDS) or any(_CONTENT_FIELD.search(with_english(n)) for n in names)
+            is_mail = any(_RECIPIENT_FIELD.search(with_english(n)) for n in names)  # leave message/mail forms to C5.8/C6.5
             if is_content and not is_mail:
-                field = next((n for n in names if _CONTENT_FIELD.search(n)), names[0])
+                field = next((n for n in names if _CONTENT_FIELD.search(with_english(n))), names[0])
                 return f.action, field, names, f.page
         return None
 
@@ -561,7 +562,7 @@ class InputAbuseModule(CheckModule):
                 reproduction=(f"POST a comment to {url}", f"It appears at {where} with no approval step."),
                 evidence_ids=(ev,), tags=("content_abuse", "user_content"),
             )]
-        if _MODERATION_HINT.search(resp.text):
+        if _MODERATION_HINT.search(answer(resp.text)):
             rc.note("C8.7", "posted content is held for moderation or approval before it appears")
             return []
         rc.partial("C8.7", "could not confirm the posted content appears publicly on the page checked; not assessed")
@@ -576,7 +577,7 @@ class InputAbuseModule(CheckModule):
 
 def _is_export(path: str) -> bool:
     low = path.lower()
-    return low.endswith((".csv", ".xlsx", ".tsv")) or any(w in low for w in ("export", "download", "report"))
+    return low.endswith((".csv", ".xlsx", ".tsv")) or any(w in with_english(path).lower() for w in ("export", "download", "report"))
 
 
 def _formula_leading(text: str, token: str) -> bool:

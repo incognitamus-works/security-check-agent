@@ -37,6 +37,7 @@ import httpx
 
 from seccheck.checks._common import origin
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
+from seccheck.language import with_english
 from seccheck.models.findings import Finding, Severity
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
 
@@ -114,17 +115,17 @@ def url_fetch_sinks(rc: RunContext) -> list[Sink]:
         if "{" in e.path:
             continue
         for p in e.query_params:
-            if URL_NAME.search(p):
+            if URL_NAME.search(with_english(p)):
                 add("GET", base + e.path, p, "query")
         for p in e.body_params:
-            if URL_NAME.search(p):
+            if URL_NAME.search(with_english(p)):
                 add(e.method or "POST", base + e.path, p, "body")
     for f in rc.sitemap.forms:
         if not f.action or not f.action.startswith(("http://", "https://")):
             continue
         method = f.method.upper()
         for fld in f.fields:
-            if fld.type == "url" or URL_NAME.search(fld.name):
+            if fld.type == "url" or URL_NAME.search(with_english(fld.name)):
                 add(method, f.action, fld.name, "query" if method == "GET" else "body")
     return out
 

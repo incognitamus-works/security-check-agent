@@ -34,6 +34,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from seccheck.checks._common import announced_limit, origin
+from seccheck.checks.access import path_words
 from seccheck.checks.auth_session import (
     Credential,
     LoginUnavailableError,
@@ -47,6 +48,7 @@ from seccheck.checks.auth_session import (
     send_prepared,
 )
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
+from seccheck.language import answer, translate, with_english
 from seccheck.models.findings import Finding, Severity
 from seccheck.recon.features import words
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
@@ -66,7 +68,7 @@ _DEFAULT_EMAIL_USERS = ("admin", "administrator", "test", "demo")
 
 # A reset link / token in an email body.
 _URL_IN_TEXT = re.compile(r"https?://[^\s<>\"')]+", re.I)
-_TOKEN_IN_URL = re.compile(r"(?:token|code|key|t|reset|rc)=([A-Za-z0-9._\-]{4,})", re.I)
+_TOKEN_IN_URL = re.compile(r"(?:token|code|key|t|reset|rc|kod|codigo)=([A-Za-z0-9._\-]{4,})", re.I)
 _TOKENISH_PATH = re.compile(r"/([A-Za-z0-9._\-]{6,})/?$")
 _OTP_IN_TEXT = re.compile(r"\b(\d{4,8})\b")
 
@@ -79,6 +81,8 @@ _OTP_VERIFY = re.compile(r" (?:verify|validate|check|confirm|login) ")
 _CODE_NOUN = r"(?:code|otp|totp|pin|passcode|one[- ]time password)"
 _CODE_BAD = r"(?:invalid|wrong|incorrect|expired|not valid|does ?n[o']t match|mismatch)"
 _CODE_REJECTED = re.compile(rf"\b{_CODE_BAD}\b.{{0,30}}\b{_CODE_NOUN}\b|\b{_CODE_NOUN}\b.{{0,30}}\b{_CODE_BAD}", re.I)
+# What a password-change page in another language says (translated) when it didn't accept the change.
+_REFUSED = re.compile(r"\b(?:refused|invalid|incorrect|wrong|required|missing|error|failed|not (?:valid|changed|successful\w*))\b", re.I)
 OTP_ATTEMPTS = 6  # wrong one-time codes C2.5 sends before concluding the verify step doesn't throttle
 
 
@@ -192,8 +196,7 @@ class AccountModule(CheckModule):
         """(method, url) of a password-change endpoint recon saw, or None. GET or POST."""
         base = origin(rc.scope.target)
         for e in rc.sitemap.endpoints:
-            words = set(re.findall(r"[a-z]+", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", e.path).lower()))
-            if {"change", "password"} <= words and "{" not in e.path and e.method in (None, "GET", "POST", "PUT"):
+            if {"change", "password"} <= path_words(e.path) and "{" not in e.path and e.method in (None, "GET", "POST", "PUT"):
                 return (e.method or "POST", base + e.path)
         for f in rc.sitemap.forms:
             if "password_change" in f.kinds and f.action and f.action.startswith(base):
@@ -227,6 +230,10 @@ class AccountModule(CheckModule):
                 rc.note("C2.11", f"the password-change endpoint refused the request without the current password "
                                  f"(HTTP {resp.status_code}); it appears to require re-authentication")  # fmt: skip
                 return []
+            if _REFUSED.search(answer(resp.text)[len(resp.text):]):
+                rc.partial("C2.11", "the password-change request was answered without an error status, but the page seems to "
+                                    "say it was refused; check by hand")  # fmt: skip
+                return []
             ev = rc.evidence.record_http(resp, check_id="C2.11", label="password change without current password")
             return [FindingDraft(
                 title="Password can be changed without confirming the current one",
@@ -256,6 +263,11 @@ class AccountModule(CheckModule):
             return None
         headers = {"Accept": "application/json", **identity_headers(rc, s)}
         params = {"new": new, "repeat": new, "newPassword": new, "newPasswordRepeat": new, "password_new": new, "password_conf": new}
+        # On a site in another language, also its own names for the new password. Never the current one's.
+        for form in rc.sitemap.forms:
+            if form.action == url and "password_change" in form.kinds:
+                params |= {x.name: new for x in form.fields if x.type == "password" and x.name
+                           and {"new", "repeat", "confirm"} & set(translate(x.name).split())}  # fmt: skip
         try:
             if method == "GET":
                 return await rc.http.request("GET", url, params=params, headers=headers,
@@ -272,7 +284,7 @@ class AccountModule(CheckModule):
         flow = rc.sitemap.flow("password_reset")
         for ep in flow.endpoints if flow else []:  # "METHOD /path"
             method, _, path = ep.partition(" ")
-            if method.upper() == "POST" and any(w in path.lower() for w in ("reset", "forgot", "recover")):
+            if method.upper() == "POST" and any(w in with_english(path).lower() for w in ("reset", "forgot", "recover")):
                 return base + path
         for f in rc.sitemap.forms:
             if "password_reset" in f.kinds and f.action and f.method.upper() == "POST" and f.action.startswith(base):
@@ -327,7 +339,7 @@ class AccountModule(CheckModule):
                 rc.partial("C2.4", "no reset email arrived in the test inbox within the timeout; not fully assessed")
                 break
             body = await inbox.body(fresh[-1].id)
-            link = next((u for u in _URL_IN_TEXT.findall(body) if "reset" in u.lower() or _TOKEN_IN_URL.search(u)), "")
+            link = next((u for u in _URL_IN_TEXT.findall(body) if "reset" in with_english(u).lower() or _TOKEN_IN_URL.search(u)), "")
             links.append(link)
             if host and link and (urlsplit(link).hostname or "").lower() == host:
                 poisoned = True
@@ -425,7 +437,8 @@ class AccountModule(CheckModule):
         found = []
         for ep in flow.endpoints if flow else []:
             method, _, path = ep.partition(" ")
-            if method.upper() == "POST" and any(w in path.lower() for w in ("otp", "2fa", "totp", "verify", "mfa")) \
+            if method.upper() == "POST" and (any(w in with_english(path).lower() for w in ("otp", "2fa", "totp", "verify", "mfa"))
+                                             or "code" in translate(path)) \
                     and not _OTP_MANAGE.search(words(path)):  # fmt: skip
                 found.append(path)
         found.sort(key=lambda p: not _OTP_VERIFY.search(words(p)))  # stable: the one that checks a code comes first
@@ -512,7 +525,7 @@ class AccountModule(CheckModule):
     def _code_rejected(resp: httpx.Response) -> bool:
         if "html" in resp.headers.get("content-type", "").lower():
             return False  # an error page; its scripts and styles say "code" for other reasons
-        return bool(_CODE_REJECTED.search(resp.text[:2000]))
+        return bool(_CODE_REJECTED.search(answer(resp.text[:2000])))
 
     @staticmethod
     def _otp_in_body(resp: httpx.Response) -> bool:
@@ -522,6 +535,6 @@ class AccountModule(CheckModule):
         body = resp.text[:20000]
         for m in _OTP_IN_TEXT.finditer(body):
             start = max(0, m.start() - 40)
-            if re.search(r"otp|code|token|2fa|totp|one.?time", body[start:m.start()], re.I):
+            if re.search(r"otp|code|token|2fa|totp|one.?time", with_english(body[start:m.start()]), re.I):
                 return True
         return False

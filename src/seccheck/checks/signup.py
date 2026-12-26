@@ -24,6 +24,7 @@ import httpx
 from seccheck.checks._common import announced_limit, fetch, origin
 from seccheck.checks.auth_session import Credential, Session, attempt_login, isolated_jar
 from seccheck.checks.login_form import _FormReader
+from seccheck.language import answer, fold, plain_name, with_english
 from seccheck.models.scope import Environment
 from seccheck.recon.features import FLOW_WORDS, words
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
@@ -33,7 +34,8 @@ from seccheck.safety.harm import looks_destructive
 MAX_SIGNUPS = {Environment.STAGING: 10, Environment.PRODUCTION: 3}  # per run, all checks together
 
 _NAME_FIELD = re.compile(r"e-?mail|user|login|account", re.I)
-_TERMS = re.compile(r"terms|agree|accept|privacy|consent|tos|gdpr", re.I)
+_TERMS = re.compile(r"terms|agree|accept|privacy|consent|(?<![a-z])tos(?![a-z])|gdpr", re.I)
+_NEWS = re.compile(r"news|marketing|promo|offer|ofert|angebot|werbung|ponud|obavijest|obavest", re.I)
 _CAPTCHA = re.compile(r"captcha|turnstile", re.I)
 _REST_USERS = re.compile(r" (?:users|user|accounts|customers|members) $")  # POST /api/Users: the usual REST sign-up
 
@@ -80,7 +82,7 @@ def signup_target(rc: Any) -> SignupTarget | None:
     host = urlsplit(base).netloc
     forms = [f for f in rc.sitemap.forms if "registration" in f.kinds]
     for f in forms:
-        named = any(_NAME_FIELD.search(f"{x.name} {x.hint}") for x in f.fields if x.type not in ("password", "hidden", "checkbox"))
+        named = any(_NAME_FIELD.search(with_english(f"{x.name} {x.hint}")) for x in f.fields if x.type not in ("password", "hidden", "checkbox"))
         if f.action and f.method.upper() == "POST" and named and origin(f.action) == base and "[REDACTED" not in f.page:
             if not looks_destructive(f.action):
                 return SignupTarget(f.action, page=f.page)
@@ -114,7 +116,7 @@ async def approve(rc: Any, check_id: str, target: SignupTarget, count: int, why:
 
 
 def _fill(name: str, kind: str, value: str, cred: Credential) -> str:
-    low = name.lower()
+    low = with_english(name).lower()
     if kind == "password" or "pass" in low:
         return cred.password
     if kind == "email" or "mail" in low:
@@ -168,10 +170,14 @@ async def _form_request(rc: Any, check_id: str, target: SignupTarget, cred: Cred
         for form in rc.sitemap.forms:  # tick "I accept the terms", never a newsletter box
             if form.page == target.page:
                 pairs += [(x.name, "on") for x in form.fields
-                          if x.type == "checkbox" and x.name and x.name not in sent and _TERMS.search(f"{x.name} {x.hint}")]  # fmt: skip
+                          if x.type == "checkbox" and x.name and x.name not in sent
+                          and _TERMS.search(said := with_english(f"{x.name} {x.hint}")) and not _NEWS.search(said)]  # fmt: skip
         headers = {"Content-Type": "application/x-www-form-urlencoded", "Origin": origin(str(page.url)), "Referer": str(page.url)}
         return urlencode(pairs).encode(), headers, bool(_CAPTCHA.search(page.text))
     return "the sign-up form was not on its page any more"
+
+
+_SUCCESS = frozenset({"uspjeh", "uspeh", "uspjesno", "uspesno", "erfolg", "erfolgreich", "exito", "exitoso"})
 
 
 def says_failed(resp: httpx.Response) -> bool:
@@ -184,7 +190,9 @@ def says_failed(resp: httpx.Response) -> bool:
         return False
     if not isinstance(body, dict):
         return False
-    low = {k.lower(): v for k, v in body.items()}
+    low = {plain_name(answer(k).split("\n")[-1]): v for k, v in body.items()} | {k.lower(): v for k, v in body.items()}
+    if any(v is False and fold(k).lower() in _SUCCESS for k, v in body.items()):
+        return True
     return bool(low.get("error") or low.get("errors")) or low.get("success") is False or low.get("ok") is False or (
         str(low.get("status", "")).lower() in ("error", "fail", "failed", "failure"))  # fmt: skip
 

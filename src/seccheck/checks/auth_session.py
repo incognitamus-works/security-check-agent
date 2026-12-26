@@ -35,6 +35,7 @@ import httpx
 
 from seccheck.checks._common import origin
 from seccheck.checks.login_form import LoginForm, find_login_form, form_page
+from seccheck.language import id_kind, translate, with_english
 from seccheck.models.scope import TestAccount
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
 from seccheck.safety.errors import UngatedActionError
@@ -101,7 +102,7 @@ def login_url(rc: Any) -> str:
     if flow:
         for ep in flow.endpoints:  # "METHOD /path"
             parts = ep.split(" ", 1)
-            if len(parts) == 2 and parts[0].upper() == "POST" and "login" in parts[1].lower():
+            if len(parts) == 2 and parts[0].upper() == "POST" and "login" in with_english(parts[1]).lower():
                 return origin(rc.scope.target) + parts[1]
         for form in flow.forms:  # "page -> action"
             action = form.split("->", 1)[-1].strip()
@@ -133,11 +134,12 @@ def _extract_ids(body: Any) -> dict[str, str]:
     if not isinstance(body, dict):
         return {}
     containers = [body] + [body[n] for n in ("authentication", "data", "result", "user") if isinstance(body.get(n), dict)]
+    containers += [v for k, v in body.items() if isinstance(v, dict) and translate(k) == "user"]
     out: dict[str, str] = {}
     for c in containers:
         for key, val in c.items():
             k = key.lower()
-            if not (k == "id" or k.endswith("id")) or isinstance(val, bool):
+            if not (k == "id" or k.endswith("id") or id_kind(key)) or isinstance(val, bool):
                 continue
             if isinstance(val, int) or (isinstance(val, str) and 0 < len(val) <= 64 and val.replace("-", "").isalnum()):
                 out.setdefault(key, str(val))
@@ -149,14 +151,20 @@ def _identifier_field(rc: Any) -> str:
     for form in rc.sitemap.forms:
         if "login" not in form.kinds:
             continue
-        non_password = [fld.name for fld in form.fields if "pass" not in fld.name.lower()]
+        non_password = [fld.name for fld in form.fields if fld.type != "password" and "pass" not in with_english(fld.name).lower()]
         for want in ("email", "username", "user", "login"):
-            match = next((n for n in non_password if want in n.lower()), None)
+            match = next((n for n in non_password if want in with_english(n).lower()), None)
             if match:
                 return match
         if non_password:
             return non_password[0]
     return "email"
+
+
+def _password_field(rc: Any) -> str:
+    """"password", or what the site's own login form calls it in another language (``lozinka``)."""
+    names = [x.name for form in rc.sitemap.forms if "login" in form.kinds for x in form.fields if x.type == "password"]
+    return next((n for n in names if translate(n) == "password"), "password")
 
 
 class LoginUnavailableError(Exception):
@@ -202,7 +210,7 @@ async def prepare_login(
             body = form.body(cred.username, cred.password).encode()
             return PreparedLogin(form.action, body, form.headers(), form, page)
         rc.http.cookies.clear()  # the form is built by JavaScript; an anonymous cookie must not pass for a login
-    body = json.dumps({id_field: cred.username, "password": cred.password}).encode()
+    body = json.dumps({id_field: cred.username, _password_field(rc): cred.password}).encode()
     return PreparedLogin(url or login_url(rc), body, {"Content-Type": "application/json"})
 
 

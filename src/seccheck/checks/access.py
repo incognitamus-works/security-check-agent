@@ -52,6 +52,7 @@ from seccheck.checks.auth_session import (
 )
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
+from seccheck.language import english_name, english_words, fold, id_kind, translate
 from seccheck.models.findings import Finding, Severity
 from seccheck.recon.sitemap import Endpoint
 from seccheck.safety.harm import DESTRUCTIVE_WORDS, looks_destructive
@@ -83,13 +84,33 @@ _WORD_RE = re.compile(r"[a-z]+")
 
 
 def path_words(path: str) -> set[str]:
-    return set(_WORD_RE.findall(_CAMEL_RE.sub(" ", path).lower()))
+    """Its words, and the English for those in another language we know."""
+    return set(_WORD_RE.findall(_CAMEL_RE.sub(" ", path).lower())) | english_words(path)
 
 
 def _names(kind: str, segment: str) -> bool:
     """True if a path segment names this kind of object: basket -> /basket, /my-baskets, but not /basket-items."""
     found = _WORD_RE.findall(_CAMEL_RE.sub(" ", segment).lower())
     return any(w in (kind, kind + "s", kind + "es") for w in ("".join(found), *found[-1:]))
+
+
+# Words with two meanings. "racun" is an account or an invoice, so the id of one could be somebody else's other.
+_AMBIGUOUS = ("racun",)
+_MY = frozenset({"my", "moj", "moja", "moje", "moji", "mein", "meine", "mi", "mis"})
+
+
+def _same_kind(key: str, holder: str) -> bool:
+    """Does this id key name what the path segment holds, in any language we know? ``korpaId`` and ``/basket``, ``/korpe``."""
+    k = key.lower()
+    kind = _ID_HINTS.get(k) or id_kind(key)
+    if not kind or any(w in fold(f"{kind} {holder}").lower() for w in _AMBIGUOUS):
+        return False
+    if not translate(holder):
+        return _names((translate(kind) or kind).lower(), holder)
+    # Other languages put the main word first ("articulos-carrito" are items), so only a segment that names one thing will do.
+    kinds = _WORD_RE.findall(translate(kind) or kind.lower())
+    held = [w for w in _WORD_RE.findall(translate(holder)) if w not in _MY]
+    return len(kinds) == len(held) == 1 and _names(kinds[0], held[0])
 
 
 def _own_paths(template: str, ids: dict[str, str]) -> list[tuple[str, str]]:
@@ -104,9 +125,7 @@ def _own_paths(template: str, ids: dict[str, str]) -> list[tuple[str, str]]:
     holder = template.split("/")[-2]
     out = []
     for key, val in ids.items():
-        k = key.lower()
-        hint = _ID_HINTS.get(k) or (k[:-2] if k.endswith("id") and len(k) > 2 else None)
-        if hint and _names(hint, holder):
+        if _same_kind(key, holder):
             out.append((template[: -len(last)] + val, val))
     return out
 
@@ -187,7 +206,7 @@ class Survey:
 
 def _account(label: str, session: Session) -> Account:
     email = session.credential.username if "@" in session.credential.username else None
-    uid = next((v for k, v in session.ids.items() if k.lower() in ("id", "userid")), None)
+    uid = next((v for k, v in session.ids.items() if k.lower() in ("id", "userid") or english_name(k) == "userid"), None)
     if uid is None and session.token and (jwt := decode_jwt(session.token)):
         payload = jwt["payload"]
         for c in (payload, payload.get("data") if isinstance(payload.get("data"), dict) else {}):

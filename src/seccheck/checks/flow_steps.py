@@ -26,19 +26,21 @@ from seccheck.checks.access import path_words
 from seccheck.checks.auth_session import Credential, Session, credentials, identity_headers, isolated_jar
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.checks.login_form import _FormReader
+from seccheck.language import answer
 from seccheck.models.findings import Finding, Severity
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
 from seccheck.safety.errors import UngatedActionError
 from seccheck.safety.harm import looks_destructive
 
 MAX_FLOWS = 3
-_STEP_PATH = re.compile(r"^(?P<base>.*/(?:step|page|stage)[-_/]?)(?P<n>\d{1,2})(?P<rest>(?:/[a-z-]*)?)$", re.I)
+_STEP_PATH = re.compile(r"^(?P<base>.*/(?:step|page|stage|korak|stranica|schritt|seite|paso|etapa|pagina)[-_/]?)(?P<n>\d{1,2})(?P<rest>(?:/[a-z-]*)?)$", re.I)
+_STEP_NAMES = ("step", "korak", "schritt", "paso", "etapa")
 _FLOW_WORDS = {"onboarding", "wizard", "kyc", "verification"}
 _LAST_WORDS = {"complete", "completion", "finish", "finalize", "finalise", "submit", "done"}
 _NOT_OURS = {"checkout", "order", "orders", "pay", "payment", "payments", "cart", "basket", "approve", "approval", "approvals",
              "reject", "admin", "subscription", "billing"}  # fmt: skip
 _DONE_TEXT = re.compile(r"\b(?:completed?|finished|approved|verified|all set|all done|thank you|congratulations|success(?:fully|ful)?)\b", re.I)
-_NOT_DONE = re.compile(r"\b(?:not (?:yet )?(?:complete|finished|verified|approved)\w*|incomplete|missing|required|previous step|first complete|"
+_NOT_DONE = re.compile(r"\b(?:not (?:yet )?(?:success\w*(?: \w+)?|complete|finished|verified|approved)\w*|incomplete|missing|required|previous step|first complete|"
                        r"must (?:first )?(?:complete|finish)|invalid|error)\b", re.I)  # fmt: skip
 _DONE_JSON = re.compile(r'"(?:status|state|step|result|kyc\w*|onboarding\w*)"\s*:\s*"(?:completed?|finished|done|approved|verified|active)"'
                         r'|"(?:completed?|finished|verified|approved|onboarded)"\s*:\s*true', re.I)  # fmt: skip
@@ -71,7 +73,7 @@ def find_flows(rc: RunContext) -> list[StepFlow]:
         p = urlsplit(url)
         if origin(url) != base or p.fragment.startswith("/") or not _candidate(url):
             continue
-        step = next((v for k, v in parse_qsl(p.query) if k.lower() == "step"), "")
+        step = next((v for k, v in parse_qsl(p.query) if k.lower() in _STEP_NAMES), "")
         if m := _STEP_PATH.match(p.path):
             key, n = m["base"].rstrip("/-_") + m["rest"], int(m["n"])
         elif step.isdigit() and len(step) <= 2:
@@ -159,7 +161,7 @@ class FlowStepsModule(CheckModule):
         text = re.sub(r"<(script|style)\b.*?</\1>|<[^>]+>", " ", resp.text, flags=re.S | re.I)
         earlier = any(urlsplit(str(resp.url)).path == urlsplit(u).path and _step_query(str(resp.url)) == _step_query(u)
                       for n, u in flow.steps.items() if n < max(flow.steps))  # fmt: skip
-        if resp.status_code >= 400 or earlier or back is not None or _NOT_DONE.search(text) or signup.says_failed(resp):
+        if resp.status_code >= 400 or earlier or back is not None or _NOT_DONE.search(text := answer(text)) or signup.says_failed(resp):
             rc.note("C3.5", f"{flow.name}: the last step was not accepted without the earlier ones")
             return None
         if not _DONE_TEXT.search(text):
@@ -208,7 +210,7 @@ class FlowStepsModule(CheckModule):
         if resp.status_code >= 400 or signup.says_failed(resp):
             rc.note("C3.5", f"{flow.name}: refused for an account that had done no step (HTTP {resp.status_code})")
             return None
-        if not _DONE_JSON.search(resp.text[:20_000]):
+        if not _DONE_JSON.search(answer(resp.text[:20_000])):
             rc.partial("C3.5", f"{flow.name}: answered HTTP {resp.status_code} without saying whether the flow is finished")
             return None
         return self._finding(rc, flow, who, True, resp)
@@ -248,4 +250,4 @@ class FlowStepsModule(CheckModule):
 
 
 def _step_query(url: str) -> str:
-    return next((v for k, v in parse_qsl(urlsplit(url).query) if k.lower() == "step"), "")
+    return next((v for k, v in parse_qsl(urlsplit(url).query) if k.lower() in _STEP_NAMES), "")

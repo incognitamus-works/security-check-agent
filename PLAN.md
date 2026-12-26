@@ -253,7 +253,7 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 | B18 | Later: C9 platform modules, scheduled runs, PDF reports, ~~a hosted multi-run dashboard~~ (moved into B19, local only) | Scheduled runs say what changed, a report comes out as PDF, C9 checks are tested on mock sites | Done: scheduled runs and PDF reports done; C9.1 (platform), C9.2 (GraphQL) and C9.3 (WebSockets) built and tested on mock sites (2026-12-25) |
 | B18a | **Review of the whole agent code** (added 2026-12-24): safety core, recon, all check modules, orchestrator, reports, command line and web console. See "Scope of B18a" | Every file under `src/seccheck` has been reviewed; each problem found is fixed with a test, or listed here with the reason it stays | Done (2026-12-25): 10 safety-core defects fixed with regression tests; the rest reviewed clean. See "Findings of B18a" |
 | B19 | **Local web console with the multi-run dashboard:** start a run, watch it by category, answer approvals, read the report, and compare runs across sites. In four parts (see "Planned for B19") | A run can be started, watched section by section, and its report read, end to end in the browser against a lab target | Done: browser and command-line runs gave the same findings on Juice Shop and DVWA |
-| B20 | **Sites that aren't in English — the last step** (added 2026-12-24): recognise features, forms and risky links in other languages. See "Scope of B20" | On mock sites in the chosen languages, the same features are found and the same checks run as on the English version, and no delete, cancel or logout link is followed | Not started |
+| B20 | **Sites that aren't in English — the last step** (added 2026-12-24): recognise features, forms and risky links in other languages. See "Scope of B20" | On mock sites in the chosen languages, the same features are found and the same checks run as on the English version, and no delete, cancel or logout link is followed | Done (2026-12-26): Bosnian/Croatian/Serbian (Latin and Cyrillic), German and Spanish. Shown on mock sites (`tests/test_language.py`), not yet on a real site |
 
 **Scope of B13a (catch-up):** where a carried-forward note below names an earlier step for one of these items, B13a replaces it. It is numbered B13a so that references to B14–B18 stay valid.
 - Order: the logged-in crawl first, because several checks need pages and ids that only appear after login. Then account and access checks (C2.4, C2.5, C2.11, C2.13, C3.3, C3.6, C7.2), then money checks (C4.1, C4.4, C4.5, C4.6, C4.7, C4.11).
@@ -320,7 +320,24 @@ The rest of the agent was reviewed without further code changes. Notably solid: 
 - **What to build:** one shared place for the words per language instead of a list in each module; accents and non-Latin letters handled (today's matching keeps only a-z and 0-9); more use of signs that don't depend on language (field types, page structure, the page's declared language).
 - The report should say when a site's language isn't covered, so that "not applicable" isn't read as "not there".
 - A word can mean different things in two languages, so the new words must not add false alarms: the benchmark on Juice Shop and DVWA has to stay as good as before.
-- **Open:** which languages come first.
+- **Which languages come first:** see "Decided in B20".
+
+**Decided in B20 (2026-12-26):**
+- **Languages:** Bosnian/Croatian/Serbian (Latin and Cyrillic), German and Spanish. They were this plan's own examples; the owner didn't pick them. Another language is one more column in the tables of `language.py`, plus a mock site in the tests.
+- **One place:** `src/seccheck/language.py` turns the foreign words it knows into the English ones, where a text is split into words. The English rules stay as they are and work on the result. The original text is always looked at too, so nothing that matched before is lost.
+- **Spelling:** percent-encoding (also double, and cp1250), accents left out (`narudzbe`), umlauts written out (`loeschen`), Cyrillic, camelCase, and German joined words (`passwortvergessen`).
+- **Risky links:** `looks_destructive`, the permits, the crawler and logout detection all use it. For words that delete or cancel, half of a joined word is enough (`rezeptloeschen`): skipping one link too many is better than following it. "empty" is now a risky word in English too, because the crawler followed `/basket/empty`.
+- **Redaction:** foreign password names are masked like the English ones, in evidence and in the audit log.
+- **Signs without words:** `autocomplete` values (`one-time-code`, `current-password` with `new-password`, `cc-number`), and the login form's own submit button if no button name is recognised.
+- **What a site answers** (refused, too many tries, completed, held for review) is translated the same way before it is judged. The chatbot is still asked in English; its answers are understood in the covered languages.
+- **Words with two meanings:** "račun" is an invoice or an account, so an id is never put into such an address. A field called `sifra` or `clave` is not reported as a leaked password, because in a shop it is usually an article number.
+- **Report:** if pages are in another language, "Check coverage" and the crawl notes say so, name it, and advise `excluded_paths`. The language is told from the page's text first, then from `<html lang>`, because many sites keep the `en` of their template.
+
+**Open after B20:**
+- Tried on mock sites only. A real shop will use words that aren't in the tables; add them there.
+- On a site in any other language, risky links may still be followed. The report says so afterwards; list them in `excluded_paths` before the run.
+- JSON requests that a check builds itself use English field names (`quantity`, `ProductId`), so an API with foreign field names may refuse them. The login password field is the exception.
+- Pages behind the login are not counted when the language is worked out.
 
 **Decided in B17c part 1 (accounts and access):** `NewAccountModule` (`checks/new_accounts.py`), `OAuthModule` (`checks/oauth.py`), `FlowStepsModule` (`checks/flow_steps.py`).
 - **C2.7, C2.9, C2.12, C2.14** use throwaway accounts from `checks/signup.py`: each approved, at most 10 per run on staging and 3 on production for all checks together. If the expert says no, the next check doesn't ask again.

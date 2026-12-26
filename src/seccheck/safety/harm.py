@@ -26,15 +26,17 @@ from datetime import datetime
 from enum import IntEnum, StrEnum
 from urllib.parse import unquote_plus, urlsplit
 
+from seccheck.language import english_words
 from seccheck.models.checks import CATALOG, ProdMode
 from seccheck.models.scope import Environment, Scope
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
-# Path words that mean "this request does something", even on GET. Matched as whole words.
+# Path words that mean "this request does something", even on GET. Matched as whole words. The words of
+# other languages are in ``seccheck.language``, which turns them into these.
 DESTRUCTIVE_WORDS = frozenset({
     "delete", "remove", "destroy", "drop", "truncate", "wipe", "purge", "erase", "erasure", "deletion",
-    "unsubscribe", "deactivate", "cancel", "refund", "void",
+    "unsubscribe", "deactivate", "cancel", "refund", "void", "empty",
 })  # fmt: skip
 
 _WORD_RE = re.compile(r"[a-z]+")
@@ -100,12 +102,12 @@ def url_words(text: str) -> set[str]:
     """The lower-case words of a path or query, the way a server may read them.
 
     Percent-encoding is undone (``%64elete``, also twice), and ``deleteAccount`` gives "delete" and "account"
-    as well as "deleteaccount".
+    as well as "deleteaccount". A known word of another language adds the English one: ``/obrisi`` gives "delete" too.
     """
     seen = [text]
     while len(seen) < 4 and (plain := unquote_plus(seen[-1])) != seen[-1]:
         seen.append(plain)
-    return {w for t in seen for form in (t, _CAMEL_RE.sub(" ", t)) for w in _WORD_RE.findall(form.lower())}
+    return {w for t in seen for form in (t, _CAMEL_RE.sub(" ", t)) for w in _WORD_RE.findall(form.lower())} | english_words(text)
 
 
 def looks_destructive(url: str) -> bool:

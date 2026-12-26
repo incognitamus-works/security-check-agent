@@ -41,6 +41,7 @@ from seccheck.checks.auth_session import (
 )
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.checks.login_form import _FormReader
+from seccheck.language import with_english
 from seccheck.models.findings import Finding, Severity
 from seccheck.models.scope import Environment
 from seccheck.recon.features import words
@@ -323,7 +324,7 @@ class NewAccountModule(CheckModule):
             passwords = [f for f in fields if f.type == "password" and f.name]
             if urlsplit(action).path != urlsplit(url).path or not passwords:
                 continue
-            old = next((f for f in passwords if _CURRENT.search(f.name)), passwords[0] if len(passwords) >= 3 else None)
+            old = next((f for f in passwords if _CURRENT.search(with_english(f.name))), passwords[0] if len(passwords) >= 3 else None)
             return [(f.name, (current if f is old else new) if f.type == "password" else f.value) for f in fields if f.name]
         return None
 
