@@ -51,7 +51,7 @@ from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 import httpx
 
-from seccheck.evidence.redact import PLACEHOLDER_RE, Redactor
+from seccheck.evidence.redact import PLACEHOLDER_RE, Redactor, is_sensitive_name
 from seccheck.language import coverage_note, page_language
 from seccheck.recon import features as feat
 from seccheck.recon import login as signin
@@ -466,6 +466,7 @@ class Recon:
             method=pf.method,
             enctype=pf.enctype,
             explicit_method=pf.explicit_method,
+            button=self.redactor.text(pf.button)[:80],
             fields=[FormField(name=self.redactor.text(f.name), type=f.type, required=f.required, hint=self.redactor.text(f.hint))
                     for f in pf.fields],
         )  # fmt: skip
@@ -509,6 +510,9 @@ class Recon:
         for e in eps:
             ep = self._endpoint(st, e.method, origin + e.path.replace("{param}", "%7Bparam%7D"), "js")
             ep.body_params += [b for b in e.body if b not in ep.body_params]
+            for name, value in e.values:
+                if not is_sensitive_name(name):
+                    ep.body_values.setdefault(name, self.redactor.text(value))
         for url in parse.js_oauth_links(js):
             self._oauth(st, url, "js")
         routes = parse.js_routes(js)

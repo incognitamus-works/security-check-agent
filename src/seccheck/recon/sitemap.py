@@ -43,6 +43,7 @@ class Form(_M):
     page: str
     action: str | None  # None: inputs outside any <form> (typical in single-page apps)
     method: str
+    button: str = ""  # what its first submit button says
     explicit_method: bool = False  # the HTML names the method; if not, a script usually sends the form
     fields: list[FormField] = Field(default_factory=list)
     enctype: str = ""
@@ -55,6 +56,7 @@ class Endpoint(_M):
     host: str
     query_params: list[str] = Field(default_factory=list)
     body_params: list[str] = Field(default_factory=list)  # field names of a POST form
+    body_values: dict[str, str] = Field(default_factory=dict)  # field -> the word the site's script always sends in it
     api: bool = False
     sources: list[str] = Field(default_factory=list)  # xhr, js, form, html, robots, sitemap
     statuses: list[int] = Field(default_factory=list)

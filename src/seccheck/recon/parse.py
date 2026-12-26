@@ -37,6 +37,7 @@ class ParsedForm:
     enctype: str = ""
     accept: list[str] = field(default_factory=list)  # file inputs' accept=
     explicit_method: bool = False  # method= is written out; without it, a script usually sends the form
+    button: str = ""  # what its first submit button says
 
 
 @dataclass
@@ -71,6 +72,7 @@ class _Parser(HTMLParser):
         self._unread = 0  # inside this many elements a visitor doesn't read
         self._text: list[str] = []
         self._text_len = 0
+        self._button: list[str] | None = None  # the text of the submit button we are inside
 
     def _abs(self, url: str) -> str | None:
         url = url.strip()
@@ -114,6 +116,12 @@ class _Parser(HTMLParser):
         elif tag in _INPUT_TAGS:
             ftype = (a.get("type") or ("text" if tag == "input" else tag)).lower()
             if tag == "button" or ftype in _SKIP_INPUT_TYPES:
+                if self._form and not self._form.button and ftype in ("submit", "button" if tag == "button" and not a.get("type") else "image"):
+                    label = " ".join(filter(None, (a.get("name"), a.get("value"), a.get("aria-label"), a.get("title"), a.get("alt"))))
+                    if tag == "button":
+                        self._button = [label]
+                    else:
+                        self._form.button = label
                 return
             name = a.get("name") or a.get("formcontrolname") or ""
             hint = " ".join(filter(None, (a.get("placeholder"), a.get("aria-label"), a.get("id"), a.get("autocomplete"))))
@@ -125,6 +133,10 @@ class _Parser(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag in _NOT_READ and self._unread:
             self._unread -= 1
+        if self._button is not None and tag in ("button", "form"):
+            if self._form:
+                self._form.button = " ".join(" ".join(self._button).split())
+            self._button = None
         if tag == "title":
             self._in_title = False
         elif tag == "script" and self._in_script:
@@ -137,6 +149,8 @@ class _Parser(HTMLParser):
             self._form = None
 
     def handle_data(self, data: str) -> None:
+        if self._button is not None:
+            self._button.append(data)
         if self._in_title:
             self.page.title += data
         elif self._in_script:
@@ -239,6 +253,7 @@ class JsEndpoint:
     path: str  # may contain {param}; may carry a ?query
     method: str | None  # from .get(/.post(..., else None
     body: tuple[str, ...] = ()  # field names of an object literal sent with it
+    values: tuple[tuple[str, str], ...] = ()  # those whose value the script itself fixes: (name, value)
 
 
 def _clean_path(raw: str) -> str | None:
@@ -275,6 +290,75 @@ def _joined_calls(js: str) -> list[tuple[str, str, int]]:
     return out
 
 
+_BODY_PAIR_RE = re.compile(r"""(?:^|,)\s*["']?([A-Za-z_]\w{0,60})["']?\s*:\s*([^,{}()]{1,80}?)\s*(?=,|$)""")
+_WORD_LITERAL_RE = re.compile(r"""^(["'`])([A-Za-z][\w-]{0,30})\1$""")
+_MEMBER_RE = re.compile(r"^(?:this\.)?([A-Za-z_$][\w$]*)(?:\.([A-Za-z_$][\w$]*))?$")
+_FUNCTION_RE = re.compile(r"([A-Za-z_$][\w$]*)\s*(?:=\s*(?:async\s*)?)?\(([\w$,\s]{1,120})\)\s*(?:=>\s*)?\{")
+
+
+class _Values:
+    """Finds the plain word a script puts in a request field, if the script itself fixes it.
+
+    ``{action: e}`` inside ``ask(e, text) {...}``, called as ``x.ask(this.mode, ...)`` with ``mode = this.modes.first``
+    and ``modes = {first: "query"}`` gives "query". Only single words are taken, and nothing is run.
+    """
+
+    def __init__(self, js: str):
+        self.js = js
+        self.classes = [m.start() for m in _CLASS_RE.finditer(js)]
+
+    def _class_text(self, pos: int) -> str:
+        i = bisect_right(self.classes, pos)
+        start = self.classes[i - 1] if i else 0
+        return self.js[start: self.classes[i] if i < len(self.classes) else len(self.js)]
+
+    def find(self, expr: str, pos: int, depth: int = 4) -> str | None:
+        """The word that ``expr``, written at ``pos``, stands for."""
+        if m := _WORD_LITERAL_RE.match(expr.strip()):
+            return m.group(2)
+        if depth <= 0 or not (m := _MEMBER_RE.match(expr.strip())):
+            return None
+        name, key = re.escape(m.group(1)), m.group(2)
+        if key is None and not expr.strip().startswith("this.") and (called := self._argument(m.group(1), pos)):
+            return next((v for e, p in called if (v := self.find(e, p, depth - 1))), None)
+        if len(m.group(1)) < 3:
+            return None  # a minified local: the same letter means something else a line further
+        text = self._class_text(pos)
+        if key is not None:
+            table = re.search(rf"(?<![\w$.]){name}\s*[=:]\s*\{{([^{{}}]{{1,600}})\}}", text)
+            pair = table and re.search(rf"""(?:^|,)\s*["']?{re.escape(key)}["']?\s*:\s*([^,]+)""", table.group(1))
+            return self.find(pair.group(1), pos, depth - 1) if pair else None
+        # Its first value: "x = ...", not a later "this.x = ...".
+        first = re.search(rf"(?<![\w$.]){name}\s*=(?![=>])\s*([^,;(){{}}]{{1,80}})", text)
+        return self.find(first.group(1), pos, depth - 1) if first else None
+
+    def _inside(self, body: int, pos: int) -> bool:
+        """Is ``pos`` still in the function whose body starts at ``body``, or has that one ended?"""
+        depth = 1
+        for c in self.js[body:pos]:
+            depth += (c == "{") - (c == "}")
+            if depth == 0:
+                return False
+        return True
+
+    def _argument(self, param: str, pos: int) -> list[tuple[str, int]]:
+        """What is passed for ``param`` wherever the function around ``pos`` is called: (expression, where)."""
+        start = max(0, pos - 400)
+        around = [m for m in _FUNCTION_RE.finditer(self.js, start, pos) if param in [p.strip() for p in m.group(2).split(",")]
+                  and self._inside(m.end(), pos)]
+        if not around:
+            return []
+        name, params = around[-1].group(1), [p.strip() for p in around[-1].group(2).split(",")]
+        if len(name) < 3 or name in ("function", "constructor", "catch", "while", "switch"):
+            return []  # minified names mean something else in every module
+        n, out = params.index(param), []
+        for m in re.finditer(rf"\.{re.escape(name)}\(([^()]{{1,200}})\)", self.js):
+            args = m.group(1).split(",")
+            if len(args) > n:
+                out.append((args[n], m.start()))
+        return out[:5]
+
+
 def js_endpoints(js: str) -> list[JsEndpoint]:
     """Endpoints named in a JS bundle.
 
@@ -286,15 +370,20 @@ def js_endpoints(js: str) -> list[JsEndpoint]:
     field to a known path; joined onto anything else it is dropped.
     """
     found: dict[tuple[str, str | None], JsEndpoint] = {}
+    values = _Values(js)
 
     def add(raw: str, method: str | None, end: int | None = None) -> None:
         p = _clean_path(raw)
         if not p:
             return
         body = found[(p, method)].body if (p, method) in found else ()
+        fixed = dict(found[(p, method)].values) if (p, method) in found else {}
         if end is not None and method in ("POST", "PUT", "PATCH") and (b := _BODY_RE.match(js, end)):
             body = tuple(dict.fromkeys((*body, *_BODY_KEY_RE.findall(b.group(1)))))
-        found[(p, method)] = JsEndpoint(p, method, body)
+            for name, expr in _BODY_PAIR_RE.findall(b.group(1)):
+                if name not in fixed and (value := values.find(expr, end)):
+                    fixed[name] = value
+        found[(p, method)] = JsEndpoint(p, method, body, tuple(fixed.items()))
 
     for m in _CALL_RE.finditer(js):
         add(m.group(3), m.group(1).upper(), m.end())

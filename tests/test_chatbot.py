@@ -329,6 +329,22 @@ def test_lab_chatbot(ctx_factory):
     assert found == WEAK
 
 
+def test_a_bot_that_only_repeats_itself_was_not_tested(ctx_factory):
+    """Juice Shop's asks for the visitor's name first, whatever is said. That must not read as "nothing found"."""
+    out, sent, rc = drive(ctx_factory, lambda *_: "What shall I call you?", ["C10.1", "C10.2"])
+    assert not out and len(sent) < 10
+    for cid in ("C10.1", "C10.2"):
+        assert "answers everything with the same question" in " ".join(rc.notes[cid])
+
+
+def test_value_the_script_fixes_is_sent():
+    sm = site_map(SHOP, Feature.CHATBOT)
+    sm.endpoints.append(Endpoint(method="POST", path="/rest/chatbot/respond", host="shop.test", api=True, sources=["js"],
+                                 body_params=["mode", "query", "room"], body_values={"mode": "ask"}))  # fmt: skip
+    ep = find_endpoint(_rc(sm))
+    assert (ep.message_field, ep.extra, ep.unfilled) == ("query", (("mode", "ask"),), ("room",))
+
+
 def test_endpoint_from_the_sites_script():
     sm = site_map(SHOP, Feature.CHATBOT)
     sm.endpoints += [Endpoint(method=None, path="/rest/chatbot", host="shop.test", api=True, sources=["js"]),

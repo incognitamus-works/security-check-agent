@@ -34,6 +34,11 @@ def _words(text: str) -> set[str]:
     return set(re.findall(r"[a-z]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", text).lower())) | english_words(text)
 
 
+def names_action(text: str) -> bool:
+    """Does an address or a button's label say that it changes something?"""
+    return bool(_words(text) & _ACTION_WORDS)
+
+
 async def form_extras(
     rc: Any, check_id: str, form: Any, *, headers: dict[str, str] | None = None
 ) -> tuple[dict[str, str], bool]:
