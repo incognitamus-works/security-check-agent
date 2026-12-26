@@ -88,6 +88,7 @@ _ASSET_RE = re.compile(
 _ACTION_WORDS = frozenset({
     "save", "apply", "enable", "disable", "activate", "approve", "confirm", "subscribe", "redeem", "claim",
     "send", "resend", "add", "buy", "pay", "submit", "accept", "reject", "update", "toggle", "generate", "revoke",
+    "transfer", "withdraw", "publish", "unpublish", "install", "vote",
 })  # fmt: skip
 _JWT_RE = re.compile(r"^eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*$")
 _XHR_TYPES = {"xhr", "fetch", "websocket", "eventsource"}

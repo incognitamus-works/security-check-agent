@@ -58,12 +58,12 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
-from seccheck.checks._common import fetch, origin, record
+from seccheck.checks._common import fetch, may_probe, origin, record
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.language import english_words, plain_name, translate
 from seccheck.models.findings import Finding, Severity
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
-from seccheck.safety.harm import looks_destructive
+from seccheck.safety.harm import looks_destructive, names_an_action
 
 # -- C6.1 missing rate limits ---------------------------------------------------------------
 MAX_EXPENSIVE = 3  # expensive endpoints probed per run
@@ -167,7 +167,7 @@ def expensive_targets(rc: RunContext) -> list[RateTarget]:
     seen: set[str] = set()
 
     def add(url: str, label: str, why: str) -> None:
-        if looks_destructive(url):
+        if names_an_action(url):
             return
         key = urlsplit(url).path
         if key in seen:
@@ -205,7 +205,7 @@ def paginated_targets(rc: RunContext) -> list[PageTarget]:
         if e.method not in (None, "GET"):
             continue
         url = _endpoint_url(base, e)
-        if url is None or looks_destructive(url):
+        if url is None or names_an_action(url):
             continue
         for param in e.query_params:
             if param.lower() not in PAGINATION_PARAMS and plain_name(translate(param)) not in PAGINATION_PARAMS:
@@ -262,7 +262,7 @@ def sample_urls(rc: RunContext, limit: int) -> list[UrlSample]:
 
     def add(url: str, label: str) -> None:
         path = urlsplit(url).path or "/"
-        if path in seen or looks_destructive(url):
+        if path in seen or names_an_action(url):
             return
         seen.add(path)
         out.append(UrlSample(url, label))
@@ -341,6 +341,12 @@ class AvailabilityModule(CheckModule):
         if not targets:
             raise NotApplicableError("recon found no expensive GET endpoint (search, export or report) to probe")
         targets = targets[:MAX_EXPENSIVE]
+        if not await may_probe(
+            rc, check_id, targets[0].url,
+            f"Send {RATE_PROBES} identical reads to each of {len(targets)} costly address(es), starting with this one",
+            f"Up to {RATE_PROBES * len(targets)} requests that are expensive for the server, within the run's rate limit.",
+        ):  # fmt: skip
+            return []
         rc.note(check_id, f"sent up to {RATE_PROBES} capped reads to {len(targets)} expensive endpoint(s)")
         out: list[FindingDraft] = []
         for t in targets:
@@ -388,6 +394,12 @@ class AvailabilityModule(CheckModule):
         if not targets:
             raise NotApplicableError("recon found no GET endpoint with a page-size parameter (limit, per_page ...)")
         targets = targets[:MAX_PAGINATED]
+        if not await may_probe(
+            rc, check_id, targets[0].url,
+            f"Ask {len(targets)} list(s) for {PAGE_BIG} records in one page, starting with this one",
+            "A page that large can be slow for the server and may hold real customers' records.",
+        ):  # fmt: skip
+            return []
         rc.note(check_id, f"compared a small and a large page on {len(targets)} paginated endpoint(s)")
         out: list[FindingDraft] = []
         for t in targets:
@@ -615,7 +627,7 @@ class AvailabilityModule(CheckModule):
             if e.method not in (None, "GET"):
                 continue
             url = _endpoint_url(base, e)
-            if url is None or looks_destructive(url):
+            if url is None or names_an_action(url):
                 continue
             hit = _words(e.path) & BULK_DATASET_WORDS
             key = urlsplit(url).path

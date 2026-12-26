@@ -39,6 +39,15 @@ DESTRUCTIVE_WORDS = frozenset({
     "unsubscribe", "deactivate", "cancel", "refund", "void", "empty",
 })  # fmt: skip
 
+# Words that name an action which changes something, though a GET to it often only shows a page. The network layer
+# lets those through; checks that vary, repeat or read addresses in bulk leave them out (``names_an_action``).
+ACTION_WORDS = DESTRUCTIVE_WORDS | frozenset({
+    "accept", "activate", "add", "apply", "approve", "buy", "change", "claim", "clear", "confirm", "create", "decline",
+    "disable", "enable", "generate", "install", "logoff", "logout", "pay", "publish", "redeem", "reject", "resend",
+    "reset", "restore", "revoke", "save", "send", "set", "setup", "signout", "submit", "subscribe", "toggle",
+    "transfer", "unpublish", "update", "vote", "withdraw",
+})  # fmt: skip
+
 _WORD_RE = re.compile(r"[a-z]+")
 _CAMEL_RE = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
@@ -74,6 +83,7 @@ class ActionIntent:
     own_test_data: bool = False  # touches only data of the run's own test accounts / test inbox
     reversible: bool = False  # can be fully undone by the agent (cancel, refund, delete own item)
     real_recipients: bool = False  # a message would reach a real person (not our test inbox)
+    intrusive: bool = False  # attack-like, though it changes nothing: on production the expert decides
     repeat: int = 1  # how many identical requests this approval covers (e.g. C2.1 login attempts)
 
     def __post_init__(self) -> None:
@@ -119,6 +129,15 @@ def looks_destructive(url: str) -> bool:
     return bool(url_words(f"{parts.path} {parts.query}") & DESTRUCTIVE_WORDS)
 
 
+def names_an_action(url: str) -> bool:
+    """True if a word in the path or query names something the request would do: ``/approve``, ``/cart/add``, ``/logout``."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return True
+    return bool(url_words(f"{parts.path} {parts.query}") & ACTION_WORDS)
+
+
 def effective_effects(intent: ActionIntent) -> frozenset[Effect]:
     """The effects the gate assumes: the declared ones, plus a write wherever the request implies one."""
     eff = set(intent.effects)
@@ -140,6 +159,9 @@ def classify(intent: ActionIntent, scope: Scope, now: datetime | None = None) ->
     # R2: staging-only checks never act on production.
     if prod and meta.prod is ProdMode.STAGING_ONLY:
         c.raise_to(Harm.UNSAFE, f"{intent.check_id} is staging-only and this is production (R2)")
+
+    if prod and intent.intrusive:
+        c.raise_to(Harm.DOUBTFUL, "attack-like requests on the live site: they can set off alarms, blocking or errors")
 
     if eff == {Effect.READ}:
         if not c.reasons:

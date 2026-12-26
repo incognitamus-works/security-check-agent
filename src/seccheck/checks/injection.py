@@ -48,7 +48,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
-from seccheck.checks._common import fetch, origin, record
+from seccheck.checks._common import fetch, may_probe, origin, record
 from seccheck.checks.auth_session import credentials, identity_headers, isolated_jar, login_isolated
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.checks.live_form import form_extras
@@ -57,7 +57,7 @@ from seccheck.models.findings import Finding, Severity
 from seccheck.recon.sitemap import Form
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
 from seccheck.safety.errors import UngatedActionError
-from seccheck.safety.harm import looks_destructive
+from seccheck.safety.harm import looks_destructive, names_an_action
 
 MAX_TARGETS = 25  # injectable GET locations probed per check
 MAX_PARAMS = 6  # parameters probed per target
@@ -151,7 +151,7 @@ def _text_fields(form: Form) -> list[str]:
 def injectable_targets(rc: RunContext) -> list[Target]:
     """GET forms, GET endpoints and pages with a query string, templated placeholders dropped.
 
-    Side-effect URLs (``/delete``, ``/logout`` ...) are excluded, and so are forms with a password
+    Side-effect URLs (``/delete``, ``/approve``, ``/logout`` ...) are excluded, and so are forms with a password
     field (a GET login or change-password form): a probe must only read.
     """
     base = origin(rc.scope.target)
@@ -161,7 +161,7 @@ def injectable_targets(rc: RunContext) -> list[Target]:
 
     def add(url: str, params: list[str], source: str, form: Form | None = None) -> None:
         names = tuple(dict.fromkeys(p for p in params if p and "{" not in p))
-        if not names or looks_destructive(url):
+        if not names or names_an_action(url):
             return
         key = _path_key(url) + "?" + ",".join(sorted(names))
         if key in seen:
@@ -210,6 +210,15 @@ def post_form_targets(rc: RunContext) -> list[Target]:
     return out[:MAX_POST_FORMS]
 
 
+# What each check sends, in words for the person who is asked about it.
+_SENDS = {
+    "C5.1": "a stray quote, to look for database errors (SQL injection),",
+    "C5.2": "a harmless marker tag, to see if it comes back unescaped (XSS),",
+    "C5.3": "template and shell arithmetic, to see if the server runs it (code injection),",
+    "C5.5": "the path of a standard system file, to see if the server returns it (path traversal),",
+}
+
+
 class InjectionModule(CheckModule):
     check_ids = ("C5.1", "C5.2", "C5.3", "C5.5")
 
@@ -222,7 +231,15 @@ class InjectionModule(CheckModule):
         posts = post_form_targets(rc) if check_id == "C5.3" else []
         if not targets and not posts:
             raise NotApplicableError("recon found no injectable GET parameter (query string or GET form) to probe")
-        rc.note(check_id, f"probed {len(targets)} GET location(s) with marker payloads only")
+        if targets and not await may_probe(
+            rc, check_id, targets[0].url,
+            f"Send {_SENDS[check_id]} in the parameters of {len(targets)} address(es), starting with this one",
+            "Only reads, and nothing is stored on purpose. It looks like an attack: it can cause server errors, fill the "
+            "logs, or make a firewall block this computer.",
+        ):  # fmt: skip
+            targets = []
+        if targets:
+            rc.note(check_id, f"probed {len(targets)} GET location(s) with marker payloads only")
         return _merge(await self._signed_in(rc, check_id, targets + posts))
 
     async def verify(self, check_id: str, finding: Finding, rc: RunContext) -> VerifyResult | None:

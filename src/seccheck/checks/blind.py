@@ -35,11 +35,12 @@ from typing import Any
 
 import httpx
 
-from seccheck.checks._common import origin
+from seccheck.checks._common import may_probe, origin
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.language import with_english
 from seccheck.models.findings import Finding, Severity
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
+from seccheck.safety.harm import names_an_action
 
 MAX_SINKS = 15  # URL-fetch / XML locations probed per check
 
@@ -107,6 +108,8 @@ def url_fetch_sinks(rc: RunContext) -> list[Sink]:
 
     def add(method: str, url: str, field: str, where: str) -> None:
         key = (method, url, field)
+        if method == "GET" and names_an_action(url):
+            return
         if field and key not in seen:
             seen.add(key)
             out.append(Sink(method, url, field, where))
@@ -197,10 +200,13 @@ class BlindCallbackModule(CheckModule):
                  "fetches it (SSRF)",
             risk="Asks the server to fetch a URL. The URL points only at our own callback server, never at an "
                  "internal or third-party address, so the request itself reaches nothing but us.",
-            effects=frozenset({Effect.WRITE}) if sink.method != "GET" else frozenset({Effect.READ}),
-            own_test_data=False, reversible=True,
+            effects=frozenset({Effect.WRITE}), own_test_data=False, reversible=True,
         )  # fmt: skip
-        if sink.method != "GET" and not await rc.gate.authorize(intent):
+        if sink.method == "GET":
+            allowed = await may_probe(rc, "C5.4", sink.url, intent.what, intent.risk)
+        else:
+            allowed = bool(await rc.gate.authorize(intent))
+        if not allowed:
             return None  # doubtful and not approved; the orchestrator records the skip
         resp = await self._send(rc, "C5.4", sink, {sink.field: payload})
         if resp is None:

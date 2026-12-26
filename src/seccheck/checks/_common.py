@@ -13,7 +13,8 @@ import httpx
 
 from seccheck.checks.base import CheckModule, FindingDraft, RunContext, VerifyResult
 from seccheck.models.findings import Finding, Severity
-from seccheck.safety import OutOfScopeError, UngatedActionError, tag
+from seccheck.models.scope import Environment
+from seccheck.safety import ActionIntent, OutOfScopeError, UngatedActionError, tag
 from seccheck.safety.audit import redact_url
 from seccheck.safety.harm import SAFE_METHODS
 
@@ -48,6 +49,20 @@ async def fetch(
         return None
     except httpx.HTTPError:
         return None
+
+
+async def may_probe(rc: RunContext, check_id: str, url: str, what: str, risk: str) -> bool:
+    """Ask before a check's read-only but attack-like requests go to a production site. Once per check and run.
+
+    On staging the scope file is permission enough. The gate records the skip if the answer is no.
+    """
+    if rc.scope.environment is not Environment.PRODUCTION:
+        return True
+    key = f"may_probe:{check_id}"
+    if key not in rc.scratch:
+        intent = ActionIntent(check_id=check_id, method="GET", url=url, what=what, risk=risk, intrusive=True)
+        rc.scratch[key] = bool(await rc.gate.authorize(intent))
+    return bool(rc.scratch[key])
 
 
 def record(rc: RunContext, check_id: str, response: httpx.Response, label: str) -> str:
