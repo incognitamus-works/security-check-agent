@@ -281,6 +281,9 @@ def render_markdown(r: Report) -> str:
     out.append("A check that didn't run is not a pass: it means the site had nothing for it to test, it was turned off, "
                "the environment doesn't allow it, or it isn't built yet. The reason says which.")  # fmt: skip
     out.append("")
+    if r.recon.language_note:
+        out.append(f"**{_t(r.recon.language_note)}**")
+        out.append("")
     for cat in r.coverage:
         if not cat.checks:
             continue

@@ -34,6 +34,7 @@ from seccheck.checks.access import SIDE_EFFECT_WORDS, _account, _items, _json, p
 from seccheck.checks.auth_session import Session, credentials, identity_headers, isolated_jar, login_isolated
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.checks.money import MoneyModule, Shop, _basket_id
+from seccheck.language import answer, field_value
 from seccheck.models.findings import Finding, Severity
 from seccheck.models.scope import Environment
 from seccheck.recon.sitemap import Endpoint
@@ -78,7 +79,7 @@ _CODE_REFUSED = re.compile(
 
 
 def _first(rec: dict[str, Any], keys: tuple[str, ...]) -> Any:
-    return next((rec[k] for k in keys if rec.get(k) is not None), None)
+    return field_value(rec, keys)
 
 
 def _dec(v: Any) -> Decimal | None:
@@ -511,7 +512,7 @@ class MoneyRecordsModule(CheckModule):
                 rc.note("C4.12", f"the lookup began refusing guesses after {len(statuses)} tries")
                 return []
             is_json = "json" in resp.headers.get("content-type", "").lower()
-            judged = judged or is_json and bool(_CODE_REFUSED.search(resp.text[:2000]))
+            judged = judged or is_json and bool(_CODE_REFUSED.search(answer(resp.text[:2000])))
             if i in (0, GIFT_ATTEMPTS - 1):
                 last = rc.evidence.record_http(resp, check_id="C4.12", label=f"gift card lookup {i + 1}")
                 first = first or last

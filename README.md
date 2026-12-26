@@ -31,7 +31,7 @@ An agent that audits a website **you own or are authorized in writing to test**,
 | B18 | Scheduled runs that say what changed (`seccheck scheduled`, `seccheck schedule`) and PDF reports (`seccheck report <run> --format pdf`); platform modules (C9) | Done (C9.1 platform, C9.2 GraphQL and C9.3 WebSockets built and tested on mock sites) |
 | B18a | Review of the whole agent code, including the web console; comes after the remaining checks | Done (10 safety-core defects fixed with regression tests; the rest reviewed clean) |
 | B19 | A local web console (`seccheck console`) with a dashboard across runs (start a run, watch each section's progress and pass/finding counts, read the final report in-page). C6.4 ReDoS and C6.8 load test left out by design; destructive account deletion (C8.8) left for a throwaway-account test | Done (same findings as the command line on Juice Shop and DVWA) |
-| B20 | Last: recognise features and risky links on sites that aren't in English. Until then, list delete, cancel and logout addresses of such sites in `excluded_paths` | Not started |
+| B20 | Recognise features and risky links on sites in Bosnian/Croatian/Serbian, German and Spanish. For any other language the report says it isn't covered; list the delete, cancel and logout addresses of such sites in `excluded_paths` before a run | Done on mock sites |
 
 ## How it stays safe
 
@@ -134,6 +134,7 @@ src/seccheck/
             untrusted-content fencing (R11)
   evidence/ evidence store with redaction at capture
   report/   Markdown and JSON reports from a run folder
+  language.py  the words of other languages, turned into the English ones the rules use
   recon/    crawler, HTML/JS parsing, feature and flow detection, site map
   lab/      callback server, test inbox client, lab account setup, benchmark scoring
   tools/    scoped headless browser, external scanner settings, nuclei Docker sandbox

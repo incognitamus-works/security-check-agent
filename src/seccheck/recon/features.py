@@ -8,6 +8,9 @@ ran or didn't.
 Matching works on *words*: paths are split on ``/ - _ .`` and camelCase, so
 ``/api/BasketItems`` gives ``api basket items`` and ``basket`` matches, while
 ``/blogroll`` does not match ``log``.
+
+The words here are English. ``words`` adds the English for the words it knows in
+other languages (``seccheck.language``), so ``/korpa`` matches ``basket`` too.
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from collections.abc import Iterable, Mapping
 from urllib.parse import urlsplit
 
 from seccheck.checks.applicability import Feature
+from seccheck.language import translate, with_english
 from seccheck.recon.sitemap import CookieInfo, Flow, Form, SiteMap, Tech, split_url
 
 F = Feature
@@ -26,8 +30,14 @@ _SPLIT_RE = re.compile(r"[^a-z0-9]+")
 
 
 def words(text: str) -> str:
-    """'/api/BasketItems?x=1' -> ' api basket items x 1 ' (padded, for whole-word matching)."""
-    return " " + " ".join(w for w in _SPLIT_RE.split(_CAMEL_RE.sub(" ", text).lower()) if w) + " "
+    """'/api/BasketItems?x=1' -> ' api basket items x 1 ' (padded, for whole-word matching).
+
+    Foreign words are followed by the whole text in English: '/moja/korpa' -> ' moja korpa | moja basket '.
+    """
+    found = [w for w in _SPLIT_RE.split(_CAMEL_RE.sub(" ", text).lower()) if w]
+    if english := translate(text):
+        found += ["|", *(w for w in _SPLIT_RE.split(english) if w)]
+    return " " + " ".join(found) + " "
 
 
 def _kw(*phrases: str) -> re.Pattern[str]:
@@ -89,7 +99,7 @@ _TEXT_TYPES = {"text", "email", "search", "url", "tel", "number", "textarea", "p
 
 
 def _field_text(f) -> str:  # noqa: ANN001
-    return f"{f.name} {f.hint}"
+    return with_english(f"{f.name} {f.hint}")
 
 
 def form_kinds(form: Form) -> list[str]:
@@ -97,7 +107,8 @@ def form_kinds(form: Form) -> list[str]:
     kinds: list[str] = []
     fields = form.fields
     pw = [f for f in fields if f.type == "password"]
-    text = words(f"{form.action or ''} {form.page} " + " ".join(_field_text(f) for f in fields))
+    text = words(f"{form.action or ''} {form.page} " + " ".join(f"{f.name} {f.hint}" for f in fields))
+    hints = {h for f in fields for h in f.hint.lower().split()}  # autocomplete="current-password" and such: the same in every language
     has_email = any(f.type == "email" or _EMAIL_FIELD.search(_field_text(f)) for f in fields)
     where = words(f"{form.page} {form.action or ''}")  # the page/route says more than field labels
     if len(pw) >= 2 or (pw and any(_CONFIRM_FIELD.search(_field_text(f)) for f in pw)):
@@ -105,7 +116,7 @@ def form_kinds(form: Form) -> list[str]:
             kinds.append("registration")
         elif _RESET_WORDS.search(where) or (has_email and _RESET_WORDS.search(text)):
             kinds.append("password_reset")
-        elif _CHANGE_WORDS.search(where):
+        elif _CHANGE_WORDS.search(where) or {"current-password", "new-password"} <= hints:
             kinds.append("password_change")
         else:
             kinds.append("registration")
@@ -117,12 +128,12 @@ def form_kinds(form: Form) -> list[str]:
         kinds.append("search")
     if any(f.type == "file" for f in fields):
         kinds.append("upload")
-    if any(f.type == "url" or (f.type == "text" and _URL_FIELD.search(f.name)) for f in fields):
+    if any(f.type == "url" or (f.type == "text" and _URL_FIELD.search(with_english(f.name))) for f in fields):
         kinds.append("url_input")
     if any(f.type == "textarea" for f in fields):
         kinds.append("free_text")
     if any(re.search(r"otp|totp|2fa|token|code", _field_text(f), re.I) for f in fields if f.type in ("text", "number", "tel")) and not pw:
-        if FLOW_WORDS["otp"].search(text):
+        if FLOW_WORDS["otp"].search(text) or "one-time-code" in hints:
             kinds.append("otp")
     if any(re.search(r"coupon|promo|voucher", _field_text(f), re.I) for f in fields):
         kinds.append("coupon")
@@ -177,6 +188,8 @@ def classify(sm: SiteMap, *, js_websocket: bool = False, js_jwt: bool = False, j
         where = f"form on {_route_name(form.page)}"
         if any(f.type in _TEXT_TYPES for f in form.fields):
             add(F.FORMS, where)
+        if any("cc-number" in f.hint.lower().split() for f in form.fields):
+            add(F.CHECKOUT, f"card number field in {where}")
         for k in form.kinds:
             if k in _FORM_KIND_FEATURE:
                 add(_FORM_KIND_FEATURE[k], f"{k} {where}")

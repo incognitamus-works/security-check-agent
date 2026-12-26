@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from seccheck.language import plain_name, translate, with_english
 from seccheck.models.scope import Scope
 
 _SENSITIVE_PARAM_PARTS = (
@@ -85,9 +86,15 @@ def _redact_path(path: str) -> str:
     out: list[str] = []
     for seg in path.split("/"):
         looks_random = len(seg) >= 16 and re.search(r"\d|[a-z][A-Z]", seg) is not None
-        after_word = bool(out) and _TOKEN_WORDS.search(out[-1]) is not None
+        after_word = bool(out) and _TOKEN_WORDS.search(with_english(out[-1])) is not None
         out.append("REDACTED" if _JWT_RE.fullmatch(seg) or (after_word and looks_random) else seg)
     return "/".join(out)
+
+
+def _secret_param(name: str) -> bool:
+    low = name.lower()
+    english = plain_name(translate(name))
+    return low in _SENSITIVE_PARAMS or english in _SENSITIVE_PARAMS or any(s in low or s in english for s in _SENSITIVE_PARAM_PARTS)
 
 
 def redact_url(url: str) -> str:
@@ -103,7 +110,7 @@ def redact_url(url: str) -> str:
     if query:
         pairs = parse_qsl(query, keep_blank_values=True)
         query = urlencode(
-            [(k, "REDACTED" if k.lower() in _SENSITIVE_PARAMS or any(s in k.lower() for s in _SENSITIVE_PARAM_PARTS) else v) for k, v in pairs],
+            [(k, "REDACTED" if _secret_param(k) else v) for k, v in pairs],
             safe="/:@",
         )
     return urlunsplit((parts.scheme, netloc, _redact_path(parts.path), query, ""))

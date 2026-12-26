@@ -17,6 +17,7 @@ Issues from: DVWA's module list; every module in its menu is either an issue or 
 | 2026-12-23 | 0.0.1 `8dee8f9` B17 | 6/18 (33%) | 60% | 4 | 0 | 8 | 2/23 (9%) | 0 | 3045 | 6.1 |
 | 2026-12-23 | 0.0.1 `c0ac4ad` B17a | 8/18 (44%) | 80% | 2 | 0 | 8 | 1/23 (4%) | 0 | 3080 | 5.9 |
 | 2026-12-25 | 0.0.1 `cecb41e` B17c | 8/18 (44%) | 80% | 2 | 0 | 8 | 1/23 (4%) | 0 | 3120 | 4.4 |
+| 2026-12-26 | 0.0.1 `3c6a329` B20 | 8/18 (44%) | 80% | 2 | 0 | 8 | 1/23 (4%) | 0 | 3120 | 5.8 |
 
 Since the run before: no change.
 
@@ -61,9 +62,9 @@ Issues from: Juice Shop's own challenge list; challenges that use the same vulne
 | 2026-12-23 | 0.0.1 `8dee8f9` B17 | 9/46 (20%) | 45% | 7 | 4 | 26 | 6/35 (17%) | 0 | 3468 | 10.1 |
 | 2026-12-23 | 0.0.1 `c0ac4ad` B17a | 10/46 (22%) | 50% | 6 | 4 | 26 | 0/30 (0%) | 0 | 3445 | 10.4 |
 | 2026-12-25 | 0.0.1 `cecb41e` B17c | 10/46 (22%) | 50% | 6 | 4 | 26 | 0/36 (0%) | 0 | 3522 | 9.6 |
+| 2026-12-26 | 0.0.1 `3c6a329` B20 | 10/46 (22%) | 50% | 6 | 4 | 26 | 0/36 (0%) | 0 | 3532 | 10.8 |
 
-Since the run before: 
-- better: recon misses no longer: OAUTH
+Since the run before: no change.
 
 ### Latest run, issue by issue
 

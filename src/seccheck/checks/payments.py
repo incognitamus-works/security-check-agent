@@ -40,6 +40,7 @@ from seccheck.checks.access import _json, path_words
 from seccheck.checks.auth_session import Session, credentials, identity_headers, isolated_jar, login_isolated
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
 from seccheck.checks.money import MoneyModule, Shop, _basket_id
+from seccheck.language import english_name, field_value
 from seccheck.models.findings import Finding, Severity
 from seccheck.models.scope import Environment
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, fire_burst, tag
@@ -72,6 +73,11 @@ PAYMENT_CONTEXT = frozenset({"pay", "payment", "payments", "charge", "charges", 
 
 def _param_words(name: str) -> set[str]:
     return path_words(name)
+
+
+def _price(rec: dict[str, Any]) -> float | None:
+    found = next((n for k in PRICE_KEYS if (n := _num(rec.get(k))) is not None), None)
+    return found if found is not None else _num(field_value(rec, PRICE_KEYS))
 
 
 def _num(v: Any) -> float | None:
@@ -217,7 +223,7 @@ class PaymentsModule(CheckModule):
         for it in items if isinstance(items, list) else []:
             if not isinstance(it, dict) or isinstance(it.get("id"), bool) or not isinstance(it.get("id"), (int, str)):
                 continue
-            price = next((_num(it[k]) for k in PRICE_KEYS if k in it and _num(it[k]) is not None), None)
+            price = _price(it)
             if price is not None and price > 0:
                 return str(it["id"]), price
         return None, None
@@ -238,7 +244,7 @@ class PaymentsModule(CheckModule):
         item = data.get("data", data) if isinstance(data, dict) else None
         if not isinstance(item, dict) or item.get("id") is None:
             return None
-        echoed = next((_num(item[k]) for k in PRICE_KEYS if k in item and _num(item[k]) is not None), None)
+        echoed = _price(item)
         return str(item["id"]), echoed
 
     async def _basket_line_price(self, rc: RunContext, shop: Shop, s: Session, bid: str, product: str) -> float | None:
@@ -259,7 +265,8 @@ class PaymentsModule(CheckModule):
             if not isinstance(row, dict):
                 continue
             ids = {str(row.get(k)) for k in ("ProductId", "productId", "id", "productid") if row.get(k) is not None}
-            price = next((_num(row[k]) for k in PRICE_KEYS if k in row and _num(row[k]) is not None), None)
+            ids |= {str(v) for k, v in row.items() if v is not None and english_name(k) == "productid"}
+            price = _price(row)
             if (str(product) in ids or len(rows) == 1) and price is not None:
                 return price
         return None

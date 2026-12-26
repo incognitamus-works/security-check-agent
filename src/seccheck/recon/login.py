@@ -33,6 +33,7 @@ from urllib.parse import parse_qsl, quote, quote_plus, urlsplit
 
 import httpx
 
+from seccheck.language import with_english
 from seccheck.recon import parse
 from seccheck.safety.harm import SAFE_METHODS, ActionIntent, Effect, looks_destructive
 
@@ -46,7 +47,11 @@ LOGIN_CHECK = "C2.6"  # the gate and the audit log need a check id; this is the 
 
 LOGOUT_RE = re.compile(r"(?:^|[^a-z])(?:log-?_?out|sign-?_?out|logoff)(?:[^a-z]|$)", re.I)
 _OTP_RE = re.compile(r"otp|2fa|mfa|two.?factor|one.?time|verification.?code|authenticator", re.I)
-_LOGIN_BUTTON_RE = re.compile(r"^\s*(?:log ?in|sign ?in|submit|continue)\s*$", re.I)
+_LOGIN_BUTTON_RE = re.compile(
+    r"^\s*(?:log ?in|sign ?in|submit|continue|prijav(?:a|i se|ite se)|uloguj(?:te)? se|ulogiraj(?:te)? se|nastavi|пријава|пријави(?:те)? се|"
+    r"anmelden|einloggen|weiter|iniciar sesi[oó]n|inicia sesi[oó]n|acceder|entrar|ingresar|continuar)\s*$", re.I)  # fmt: skip
+# For any other language: the button that submits the form the password field is in.
+_SUBMIT_BUTTON = "xpath=ancestor::form[1]//*[self::button[not(@type) or @type='submit'] or self::input[@type='submit']]"
 _USER_FIELD = "xpath=preceding::input[not(@type) or @type='text' or @type='email' or @type='tel'][1]"
 
 
@@ -70,23 +75,27 @@ def login_page(sm: SiteMap) -> str | None:
     return next((f.page for f in sm.forms if "login" in f.kinds and "[REDACTED" not in f.page), None)
 
 
+def is_logout(address: str) -> bool:
+    return LOGOUT_RE.search(with_english(address)) is not None
+
+
 def shows_password_field(html: str, url: str) -> bool:
     return any(f.type == "password" for form in parse.parse_html(html, url).forms for f in form.fields)
 
 
 def shows_logout(html: str, url: str) -> bool:
     page = parse.parse_html(html, url)
-    return any(LOGOUT_RE.search(f"{urlsplit(u).path} {urlsplit(u).fragment}") for u in page.links) or any(
-        LOGOUT_RE.search(urlsplit(f.action).path) for f in page.forms if f.action
+    return any(is_logout(f"{urlsplit(u).path} {urlsplit(u).fragment}") for u in page.links) or any(
+        is_logout(urlsplit(f.action).path) for f in page.forms if f.action
     )
 
 
 def asks_second_factor(html: str, url: str) -> bool:
     p = urlsplit(url)
-    if _OTP_RE.search(f"{p.path} {p.fragment}"):
+    if _OTP_RE.search(with_english(f"{p.path} {p.fragment}")):
         return True
     return any(
-        _OTP_RE.search(f"{f.name} {f.hint}") for form in parse.parse_html(html, url).forms for f in form.fields
+        _OTP_RE.search(with_english(f"{f.name} {f.hint}")) for form in parse.parse_html(html, url).forms for f in form.fields
     )
 
 
@@ -206,6 +215,8 @@ async def browser_login(
         if not await submitted(3.0):
             # Not every form submits on Enter. dispatch_event, so a cookie banner on top doesn't matter.
             button = page.get_by_role("button", name=_LOGIN_BUTTON_RE).first
+            if not await button.count():
+                button = password.locator(_SUBMIT_BUTTON).first
             if await button.count():
                 await button.dispatch_event("click")
             await submitted(5.0)

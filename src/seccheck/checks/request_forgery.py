@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 
 from seccheck.checks.auth_session import Session, credentials, isolated_jar, login_isolated
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
+from seccheck.language import with_english
 from seccheck.models.findings import Finding, Severity
 from seccheck.recon.features import words
 from seccheck.safety.harm import looks_destructive
@@ -135,7 +136,7 @@ class RequestForgeryModule(CheckModule):
         return any(h in low for h in ("session", "sess", "sid", "auth", "token")) and "csrf" not in low and "xsrf" not in low
 
     def _finding(self, form: Any, cookie_detail: str, cookie_name: str) -> FindingDraft:
-        sensitive = bool(_SENSITIVE.search(f"{form.page} {form.action} " + " ".join(f.name for f in form.fields)))
+        sensitive = bool(_SENSITIVE.search(with_english(f"{form.page} {form.action} " + " ".join(f.name for f in form.fields))))
         return FindingDraft(
             title=f"State-changing form has no CSRF protection ({form.method} {self._short(form.action)})",
             severity=Severity.HIGH if sensitive else Severity.MEDIUM, url=form.page,

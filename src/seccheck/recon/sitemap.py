@@ -135,6 +135,7 @@ class SiteMap(_M):
     external_hosts: list[str] = Field(default_factory=list)
     skipped: list[Skipped] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+    languages: dict[str, int] = Field(default_factory=dict)  # language code -> pages in it; "unknown" if it can't be told
 
     def facts(self) -> SiteFacts:
         return SiteFacts(

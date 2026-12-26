@@ -60,6 +60,7 @@ import httpx
 
 from seccheck.checks._common import fetch, origin, record
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
+from seccheck.language import english_words, plain_name, translate
 from seccheck.models.findings import Finding, Severity
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
 from seccheck.safety.harm import looks_destructive
@@ -125,7 +126,7 @@ def _words(text: str) -> set[str]:
     for chunk in text.replace("-", "/").replace("_", "/").replace(".", "/").split("/"):
         if chunk:
             out.add(chunk.lower())
-    return out
+    return out | english_words(text)
 
 
 def _endpoint_url(base: str, e) -> str | None:  # noqa: ANN001
@@ -180,7 +181,7 @@ def expensive_targets(rc: RunContext) -> list[RateTarget]:
         url = _endpoint_url(base, e)
         if url is None:
             continue
-        hit = (_words(e.path) | {p.lower() for p in e.query_params}) & EXPENSIVE_WORDS
+        hit = (_words(e.path) | {w for p in e.query_params for w in (p.lower(), *english_words(p))}) & EXPENSIVE_WORDS
         if hit:
             add(url, e.label(), f"path/parameter names {sorted(hit)[0]!r}")
 
@@ -207,7 +208,7 @@ def paginated_targets(rc: RunContext) -> list[PageTarget]:
         if url is None or looks_destructive(url):
             continue
         for param in e.query_params:
-            if param.lower() not in PAGINATION_PARAMS:
+            if param.lower() not in PAGINATION_PARAMS and plain_name(translate(param)) not in PAGINATION_PARAMS:
                 continue
             key = urlsplit(url).path + "?" + param
             if key in seen:

@@ -47,8 +47,13 @@ class ParsedPage:
     inline_scripts: list[str] = field(default_factory=list)
     forms: list[ParsedForm] = field(default_factory=list)
     meta_generator: str = ""
+    lang: str = ""  # what <html lang> declares
+    text: str = ""  # the start of what a visitor reads, to tell the language; never saved
     attributes_seen: set[str] = field(default_factory=set)  # framework markers, e.g. ng-version, data-reactroot
 
+
+_MAX_TEXT = 20_000
+_NOT_READ = {"style", "noscript", "template", "code", "pre"}
 
 _MARKER_ATTRS = ("ng-version", "data-reactroot", "data-v-app", "data-turbo", "data-wp", "wp-")
 
@@ -63,6 +68,9 @@ class _Parser(HTMLParser):
         self._in_title = False
         self._in_script = False
         self._script_buf: list[str] = []
+        self._unread = 0  # inside this many elements a visitor doesn't read
+        self._text: list[str] = []
+        self._text_len = 0
 
     def _abs(self, url: str) -> str | None:
         url = url.strip()
@@ -78,7 +86,11 @@ class _Parser(HTMLParser):
         for k in a:
             if k.startswith(_MARKER_ATTRS):
                 self.page.attributes_seen.add(k)
-        if tag == "title":
+        if tag in _NOT_READ:
+            self._unread += 1
+        if tag == "html":
+            self.page.lang = self.page.lang or a.get("lang", "") or a.get("xml:lang", "")
+        elif tag == "title":
             self._in_title = True
         elif tag in ("a", "area") and "href" in a:
             if u := self._abs(a["href"]):
@@ -111,6 +123,8 @@ class _Parser(HTMLParser):
                 target.accept += [x.strip() for x in a["accept"].split(",") if x.strip()]
 
     def handle_endtag(self, tag: str) -> None:
+        if tag in _NOT_READ and self._unread:
+            self._unread -= 1
         if tag == "title":
             self._in_title = False
         elif tag == "script" and self._in_script:
@@ -127,6 +141,9 @@ class _Parser(HTMLParser):
             self.page.title += data
         elif self._in_script:
             self._script_buf.append(data)
+        elif not self._unread and self._text_len < _MAX_TEXT:
+            self._text.append(data)
+            self._text_len += len(data)
 
     def close(self) -> None:
         super().close()
@@ -134,6 +151,7 @@ class _Parser(HTMLParser):
             self.page.forms.append(self._form)
         if self._loose.fields:
             self.page.forms.append(self._loose)
+        self.page.text = " ".join(" ".join(self._text).split())
         self.page.title = " ".join(self.page.title.split())[:200]
 
 
@@ -188,7 +206,7 @@ def parse_sitemap(text: str) -> list[str]:
 API_PREFIX_RE = re.compile(
     r"^/(?:api|rest|graphql|gql|v\d+|auth|oauth2?|wp-json|ajax|ws|socket\.io|services?|rpc|json|backend)(?:[/?.]|$)", re.I
 )
-_STR_RE = re.compile(r"""(["'])(/[A-Za-z0-9_\-./~%?=&:@+,;]*)\1""")
+_STR_RE = re.compile(r"""(["'])(/[\w\-./~%?=&:@+,;]*)\1""")
 _TPL_RE = re.compile(r"`([^`\\]*(?:\\.[^`\\]*)*)`")
 # Names that hold the server root, so "<root> + '/x'" or `${root}/x` is the path /x.
 _ROOT = r"[\w.$]*(?:hostServer|baseUrl|baseURL|apiUrl|apiURL|API_URL|apiBase|origin)"
@@ -211,7 +229,7 @@ _CLASS_RE = re.compile(r"\bclass\b[^{};]{0,80}\{")
 _BODY_RE = re.compile(r"\s*,\s*\{([^{}]{1,400})\}")
 _BODY_KEY_RE = re.compile(r"""(?:^|,)\s*["']?([A-Za-z_]\w{0,60})["']?\s*:""")
 _ROOT_TPL_RE = re.compile(rf"^\$\{{\s*{_ROOT}\s*\}}(?=/)")
-_ROUTE_RE = re.compile(r"""\bpath\s*:\s*["']([A-Za-z0-9_\-/:.*]*)["']""")
+_ROUTE_RE = re.compile(r"""\bpath\s*:\s*["']([\w\-/:.*]*)["']""")
 _ASSET_RE = re.compile(r"\.(?:png|jpe?g|gif|svg|ico|webp|avif|css|woff2?|ttf|eot|otf|map|mp4|webm|mp3)(?:\?|$)", re.I)
 _TPL_EXPR_RE = re.compile(r"\$\{[^}]*\}")
 

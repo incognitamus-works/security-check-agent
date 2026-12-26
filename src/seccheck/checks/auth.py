@@ -42,6 +42,7 @@ from seccheck.checks.auth_session import (
     send_login,
 )
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
+from seccheck.language import answer
 from seccheck.models.findings import Finding, Severity
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, UngatedActionError
 
@@ -295,7 +296,7 @@ class AuthModule(CheckModule):
             if i == 0:
                 first_text = resp.text
                 first_ev = rc.evidence.record_http(resp, check_id="C2.1", label="brute-force: first attempt")
-            elif _THROTTLE_RE.search(resp.text) and not _THROTTLE_RE.search(first_text):
+            elif _THROTTLE_RE.search(answer(resp.text)) and not _THROTTLE_RE.search(answer(first_text)):
                 throttled = True
             last_ev = rc.evidence.record_http(resp, check_id="C2.1", label=f"brute-force: attempt {i + 1}")
 

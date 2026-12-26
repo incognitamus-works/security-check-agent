@@ -46,6 +46,7 @@ from seccheck.evidence import EvidenceStore, Redactor
 from seccheck.models.checks import CATALOG
 from seccheck.models.config_review import ConfigReview, build_review
 from seccheck.models.findings import CheckOutcome, Finding, OutcomeStatus, VerificationStatus
+from seccheck.language import coverage_note
 from seccheck.models.run import AuditHeadRef, PurchaseRow, ReconSummary, RunResult, SkippedAction
 from seccheck.orchestrator.advisor import Advisor, PriorityAdvisor, accept_order, default_order, plan_view
 from seccheck.orchestrator.chains import RULES, ChainRule, find_chains
@@ -341,6 +342,7 @@ class Orchestrator:
                 mode=sm.mode, pages=len(sm.pages), endpoints=len(sm.endpoints), api_endpoints=len(sm.api_endpoints()),
                 features=sorted(sm.features), flows=[f.kind for f in sm.flows], tech=[t.name for t in sm.tech],
                 notes=list(sm.notes), logged_in=sm.logged_in, login_only_pages=len(sm.login_only_pages()),
+                language_note=coverage_note(sm.languages) or "",
             ),
             order=ran + (["C8.3"] if "C8.3" in plan.to_run else []),
             outcomes=[self._outcomes[c] for c in CATALOG],

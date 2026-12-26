@@ -18,7 +18,7 @@ checked before they are requested, and these are not followed:
 
 * off-scope URLs (their hosts are listed as external),
 * URLs that look state-changing (``looks_destructive``: delete, cancel, ...),
-  logout links, and anything the do-no-harm gate would need a permit for,
+  logout links (both also in the languages of ``seccheck.language``), and anything the do-no-harm gate would need a permit for,
 * static assets (images, fonts, styles),
 * route templates with parameters (``order/:id``).
 
@@ -52,6 +52,7 @@ from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 import httpx
 
 from seccheck.evidence.redact import PLACEHOLDER_RE, Redactor
+from seccheck.language import coverage_note, page_language
 from seccheck.recon import features as feat
 from seccheck.recon import login as signin
 from seccheck.recon import parse
@@ -283,7 +284,7 @@ class Recon:
             return "not http(s)"
         route = p.fragment if p.fragment.startswith("/") else ""
         target = f"{p.path} {route}"
-        if signin.LOGOUT_RE.search(target):
+        if signin.is_logout(target):
             return "logout link: not followed"
         if looks_destructive(url) or looks_destructive(f"http://x{route}"):
             return "looks state-changing: not followed (R8)"
@@ -431,6 +432,8 @@ class Recon:
 
     async def _handle_html(self, client: httpx.AsyncClient, st: _State, html: str, url: str, depth: int) -> None:
         page = parse.parse_html(html, url)
+        if not st.logged_in and (lang := page_language(page.text, page.lang)):  # the second crawl sees the same pages again
+            st.sm.languages[lang] = st.sm.languages.get(lang, 0) + 1
         if page.meta_generator:
             feat.merge_tech(st.sm.tech, page.meta_generator.split(" ")[0], f"meta generator: {page.meta_generator}")
         st.platforms |= feat.tech_from_text(
@@ -694,6 +697,8 @@ class Recon:
         if st.queue and not st.stopped:
             which = " in the logged-in crawl" if st.logged_in else ""
             sm.notes.append(f"page limit ({self.limits.max_pages}) reached{which}; {len(st.queue)} queued URLs not visited")
+        if (note := coverage_note(sm.languages)) and note not in sm.notes:
+            sm.notes.insert(0, note)
         feat.classify(sm, js_websocket=st.js_websocket, js_jwt=st.js_jwt, jwt_cookies=sorted(st.jwt_cookies))
         sm.finished_at = datetime.now(UTC)
 

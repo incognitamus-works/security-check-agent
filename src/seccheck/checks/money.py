@@ -47,6 +47,7 @@ from seccheck.checks.auth_session import (
     login_isolated,
 )
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
+from seccheck.language import with_english
 from seccheck.models.findings import Finding, Severity
 from seccheck.models.scope import Environment
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
@@ -67,7 +68,7 @@ _BASKET_WORDS = ("basket", "cart")
 def _basket_id(session: Session) -> str | None:
     for key, val in session.ids.items():
         k = key.lower()
-        if k in ("bid", "cid") or any(w in k for w in _BASKET_WORDS):
+        if k in ("bid", "cid") or any(w in with_english(key).lower() for w in _BASKET_WORDS):
             return val
     return None
 
