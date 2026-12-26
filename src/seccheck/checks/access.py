@@ -36,11 +36,11 @@ import re
 import secrets
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, parse_qsl, urlsplit
 
 import httpx
 
-from seccheck.checks._common import fetch, origin
+from seccheck.checks._common import catch_all, fetch, origin
 from seccheck.checks.auth_session import (
     Credential,
     Session,
@@ -52,7 +52,7 @@ from seccheck.checks.auth_session import (
 )
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
-from seccheck.language import english_name, english_words, fold, id_kind, translate
+from seccheck.language import english_name, english_words, fold, id_kind, plain_name, translate
 from seccheck.models.findings import Finding, Severity
 from seccheck.recon.sitemap import Endpoint
 from seccheck.safety.harm import DESTRUCTIVE_WORDS, looks_destructive
@@ -162,6 +162,16 @@ def _items(body: Any) -> list[dict[str, Any]]:
 
 def _item_ids(body: Any) -> list[str]:
     return [str(x["id"]) for x in _items(body) if isinstance(x.get("id"), (int, str)) and not isinstance(x["id"], bool)]
+
+
+def _names_account(resp: httpx.Response, acct: Account) -> bool:
+    """Does the answer say it is about this account: its email address, or a record that carries its user id?"""
+    if _mentions(resp, acct.email):
+        return True
+    body = _json(resp)
+    records = _items(body) or [r for r in (body, body.get("data") if isinstance(body, dict) else None) if isinstance(r, dict)]
+    return acct.user_id is not None and any(
+        str(v) == acct.user_id for r in records for k, v in r.items() if (english_name(k) or plain_name(k)) in ("userid", "customerid"))
 
 
 def _mentions(resp: httpx.Response | None, email: str | None) -> bool:
@@ -628,7 +638,9 @@ class AccessControlModule(CheckModule):
                 return []
             out: list[FindingDraft] = []
             done: set[str] = set()
-            for template, url, ident in urls:
+            acct = _account("the test account", s)
+            unknown: list[str] = []
+            for template, url, ident, own in urls:
                 if template in done:
                     continue
                 as_owner = await self._doc_get(rc, url, s)
@@ -637,6 +649,10 @@ class AccessControlModule(CheckModule):
                 as_anon = await self._doc_get(rc, url, None)
                 if as_anon is None or as_anon.status_code != 200 or as_anon.content != as_owner.content:
                     continue  # the link needs a login after all
+                if not own and not _names_account(as_anon, acct):
+                    if not (await catch_all(rc, "C3.6", origin(rc.scope.target))).matches(as_anon):
+                        unknown.append(template)
+                    continue  # open to everyone, but perhaps on purpose
                 done.add(template)
                 weak = self._guessable_id(ident)
                 ev = rc.evidence.record_http(as_anon, check_id="C3.6", label=f"document reachable without login: {template}")
@@ -659,35 +675,46 @@ class AccessControlModule(CheckModule):
                 ))  # fmt: skip
                 if len(out) >= 3:
                     break
-            if not out:
+            if unknown := [t for t in dict.fromkeys(unknown) if t not in done]:
+                rc.partial("C3.6", f"{', '.join(unknown[:5])}: found after login and open without one, but nothing in it says whose it is, "
+                                   "so it may be public on purpose; check by hand")  # fmt: skip
+            elif not out:
                 rc.note("C3.6", "the per-user documents found all required a login")
             return out
 
-    def _document_urls(self, rc: RunContext, s: Session) -> list[tuple[str, str, str]]:
-        """(template, url, identifier) for documents that are the account's own, as far as can be told. GET only."""
+    def _document_urls(self, rc: RunContext, s: Session) -> list[tuple[str, str, str, bool]]:
+        """(template, url, identifier, is it known to be the account's own?) for documents the account may open. GET only."""
         base = origin(rc.scope.target)
-        out: list[tuple[str, str, str]] = []
+        out: list[tuple[str, str, str, bool]] = []
         seen: set[str] = set()
 
-        def add(template: str, path: str, ident: str) -> None:
+        def add(template: str, path: str, ident: str, own: bool = True) -> None:
             if path not in seen and safe_to_get(path):
                 seen.add(path)
-                out.append((template, base + path, ident))
+                out.append((template, base + path, ident, own))
 
         for e in self._endpoints(rc, rc.sitemap.api_endpoints() + [x for x in rc.sitemap.endpoints if not x.api]):
             if not (path_words(e.path) & self._DOC_WORDS):
                 continue
             for path, ident in _own_paths(e.path, s.ids):
                 add(e.path, path, ident)
-            # A concrete address recon saw, if only this account's login brought it up. One that is also shown to
-            # visitors is either public on purpose or somebody else's.
-            if "{" not in e.path and e.logged_in:
-                last = e.path.rsplit("/", 1)[-1]
+            # An address recon opened as this account and never saw as a visitor. It may still be somebody else's
+            # (a page behind the login can link to anything), so what comes back has to name the account.
+            if e.logged_in and {"html", "xhr"} & set(e.sources):
                 for ex in e.examples:
-                    ident = urlsplit(ex).path.rsplit("/", 1)[-1]
-                    if ident and ident != last:
-                        add(e.path + "/" + ident, urlsplit(ex).path, ident)
+                    p = urlsplit(ex)
+                    if (ident := self._document_id(e.path, p)) and "[REDACTED" not in ex:
+                        add(e.path, p.path + (f"?{p.query}" if p.query else ""), ident, False)
         return out[:10]
+
+    def _document_id(self, template: str, address: SplitResult) -> str:
+        """The part of a document's address that picks this one: ``?invoice=7``, ``/invoices/7``, ``/files/march.pdf``. "" if none."""
+        for k, v in parse_qsl(address.query):
+            if v and (k.lower() in ("no", "nr", "number", "file", "doc", "key") or k.lower().endswith("id") or id_kind(k)
+                      or path_words(k) & self._DOC_WORDS):  # fmt: skip
+                return v
+        last = address.path.rsplit("/", 1)[-1]
+        return last if template.rsplit("/", 1)[-1].startswith("{") or "." in last else ""
 
     async def _doc_get(self, rc: RunContext, url: str, s: Session | None) -> httpx.Response | None:
         headers = {"Accept": "*/*", **identity_headers(rc, s)}

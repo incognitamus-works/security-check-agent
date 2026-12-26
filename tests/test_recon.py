@@ -100,6 +100,32 @@ def test_js_paths_joined_onto_a_class_field():
     assert not any("lost" in p or "cache" in p.lower() for _, p in found)
 
 
+def test_js_values_the_script_fixes():
+    """The page sends {kind: ..., text: ...}; "kind" is a word from a table, handed over as an argument."""
+    js = """
+    (()=>{class n{hostServer=a.b.hostServer;host=this.hostServer+"/rest/help";
+      askBot(e,o){return this.http.post(this.host+"/reply",{kind:e,text:o,lang:"en",apiKey:k.key})}}})();
+    (()=>{class m{kinds={first:"question",named:"setname"};kind=this.kinds.first;
+      go(){const e=this.box.value;this.api.askBot(this.kind,e)}later(e){this.kind=this.kinds[e.kind]}}})();
+    (()=>{class z{kind="other"}})();
+    """
+    found = {(e.method, e.path): e for e in parse.js_endpoints(js)}[("POST", "/rest/help/reply")]
+    assert found.body == ("kind", "text", "lang", "apiKey") and dict(found.values) == {"kind": "question", "lang": "en"}
+
+
+def test_js_values_never_loop_or_guess():
+    js = 'class a{x=this.y;y=this.x;send(q){return this.http.post("/api/ask",{x:this.x,q:q,n:unknown,s:"two words"})}}'
+    (e,) = [e for e in parse.js_endpoints(js) if e.method == "POST"]
+    assert e.values == ()
+
+
+def test_form_button_label():
+    p = parse.parse_html("""<form method=post><input type=submit value="Delete all"></form>
+      <form method=post><input name=a><button><b>Save</b> it</button><button>Other</button></form>
+      <form method=post><button type=button>Show</button></form><form method=post><input type=text name=q></form>""", "https://shop.test/")
+    assert [f.button for f in p.forms] == ["Delete all", "Save it", "", ""]
+
+
 def test_js_routes_and_markers():
     assert parse.js_routes(JS) == ["login", "basket", "order/:id"]
     assert parse.uses_hash_routing(JS) and parse.js_mentions_websocket(JS) and parse.js_mentions_jwt(JS)

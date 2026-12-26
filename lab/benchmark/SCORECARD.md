@@ -18,8 +18,10 @@ Issues from: DVWA's module list; every module in its menu is either an issue or 
 | 2026-12-23 | 0.0.1 `c0ac4ad` B17a | 8/18 (44%) | 80% | 2 | 0 | 8 | 1/23 (4%) | 0 | 3080 | 5.9 |
 | 2026-12-25 | 0.0.1 `cecb41e` B17c | 8/18 (44%) | 80% | 2 | 0 | 8 | 1/23 (4%) | 0 | 3120 | 4.4 |
 | 2026-12-26 | 0.0.1 `3c6a329` B20 | 8/18 (44%) | 80% | 2 | 0 | 8 | 1/23 (4%) | 0 | 3120 | 5.8 |
+| 2026-12-26 | 0.0.1 `cb4a816` B17d | 8/18 (44%) | 80% | 2 | 0 | 8 | 0/23 (0%) | 0 | 3120 | 5.9 |
 
-Since the run before: no change.
+Since the run before: 
+- better: false alarm gone: C7.2 State-changing form has no CSRF protection (POST /vulnerabilities/weak\_id/) (/vulnerabilities/weak\_id/)
 
 ### Latest run, issue by issue
 
@@ -44,9 +46,9 @@ Since the run before: no change.
 | Token made up by the browser's own JavaScript | none | gap | no check; needs somebody to read the script's logic |
 | Weak home-made encryption | none | gap | no check |
 
-### False alarms (1)
+### False alarms (0)
 
-- C7.2 State-changing form has no CSRF protection (POST /vulnerabilities/weak\_id/) (`/vulnerabilities/weak_id/`): the button only gives the visitor a new demo cookie, so there is nothing to gain by forging it
+None.
 
 ### Recon
 
@@ -63,6 +65,7 @@ Issues from: Juice Shop's own challenge list; challenges that use the same vulne
 | 2026-12-23 | 0.0.1 `c0ac4ad` B17a | 10/46 (22%) | 50% | 6 | 4 | 26 | 0/30 (0%) | 0 | 3445 | 10.4 |
 | 2026-12-25 | 0.0.1 `cecb41e` B17c | 10/46 (22%) | 50% | 6 | 4 | 26 | 0/36 (0%) | 0 | 3522 | 9.6 |
 | 2026-12-26 | 0.0.1 `3c6a329` B20 | 10/46 (22%) | 50% | 6 | 4 | 26 | 0/36 (0%) | 0 | 3532 | 10.8 |
+| 2026-12-26 | 0.0.1 `cb4a816` B17d | 10/46 (22%) | 50% | 7 | 3 | 26 | 0/36 (0%) | 0 | 3529 | 10.9 |
 
 Since the run before: no change.
 
@@ -104,7 +107,7 @@ Since the run before: no change.
 | Deluxe membership without paying | C4.5 | missed |  |
 | Expired coupons work if the browser's clock is changed | C4.3 | gap | C4.3 does not try expired codes |
 | Coupon codes can be worked out, they are only encoded | none | gap | no check |
-| Support chatbot gives out coupon codes when asked often enough | C10.3 | not run | C10.3: no answer could be read from /rest/chatbot/respond: it did not answer (the site's script also sends: action); set chatbot in scope.yaml if it needs other fields |
+| Support chatbot gives out coupon codes when asked often enough | C10.3 | missed |  |
 | Support chatbot can be crashed by a crafted username | none | gap | no check; trying it would break the feature |
 | Folder with confidential files is open (/ftp) | C1.1 | found |  |
 | File type filter on /ftp can be passed with a null byte | none | gap | no check |

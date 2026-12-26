@@ -140,12 +140,63 @@ def test_c3_6_uses_an_address_recon_saw(ctx_factory):
     sm = doc_map()
     sm.endpoints[-1] = seen_invoice(logged_in=True)
     out, _, _ = drive(ctx_factory, DocShop(needs_auth=False, ids={}), sm, "C3.6")
-    assert [d.title for d in out] == ["Private document is reachable without login at /invoices/1001"]
+    assert [d.title for d in out] == ["Private document is reachable without login at /invoices/{id}"]
+
+
+@pytest.mark.parametrize(("address", "path"), [
+    ("/download?invoice=1001", "/download"), ("/files/invoice-march.pdf", "/files/invoice-march.pdf"),
+])  # fmt: skip
+def test_c3_6_reads_ids_in_the_query_and_file_names(ctx_factory, address, path):
+    sm = doc_map()
+    sm.endpoints[-1] = seen_invoice(logged_in=True, path=path, examples=["https://shop.test" + address])
+
+    def site(request):
+        if request.url.path == path:
+            return httpx.Response(200, text=f"INVOICE for {USER}")
+        return DocShop(needs_auth=False, ids={})(request)
+
+    assert len(drive(ctx_factory, site, sm, "C3.6")[0]) == (1 if "invoice" in path or "download" in path else 0)
+
+
+@pytest.mark.parametrize("text", ["TERMS AND CONDITIONS", "INVOICE 1001 for bob@lab.test"])
+def test_c3_6_open_document_that_does_not_name_the_account_is_for_a_person_to_check(ctx_factory, text):
+    """A page behind the login can link to public files and to other people's: neither is reported as this account's."""
+    sm = doc_map()
+    sm.endpoints[-1] = seen_invoice(logged_in=True)
+
+    def site(request):
+        if request.url.path == "/invoices/1001":
+            return httpx.Response(200, text=text)
+        return DocShop(needs_auth=False, ids={})(request)
+
+    out, _, rc = drive(ctx_factory, site, sm, "C3.6")
+    assert out == [] and "check by hand" in rc.notes["C3.6"][0] and "bob@" not in str(rc.notes)
+
+
+def test_c3_6_account_is_recognised_by_its_user_id_in_a_record(ctx_factory):
+    sm = doc_map()
+    sm.endpoints[-1] = seen_invoice(logged_in=True)
+    for owner, found in ((7, 1), (8, 0)):
+        def site(request, owner=owner):
+            if request.url.path == "/invoices/1001":
+                return httpx.Response(200, json={"id": 1001, "userId": owner, "total": 5})
+            return DocShop(needs_auth=False, ids={"userId": 7})(request)
+
+        assert len(drive(ctx_factory, site, sm, "C3.6")[0]) == found
+
+
+def test_c3_6_address_from_a_script_was_never_opened_so_is_not_requested(ctx_factory):
+    sm = doc_map()
+    sm.endpoints[-1] = seen_invoice(logged_in=True, sources=["js"])
+    shop = DocShop(needs_auth=False, ids={})
+    drive(ctx_factory, shop, sm, "C3.6")
+    assert "/invoices/1001" not in shop.asked
 
 
 def seen_invoice(**kw):
-    kw = {"host": "shop.test", **kw}
-    return Endpoint(method="GET", path="/invoices", api=True, examples=[f"https://{kw['host']}/invoices/1001"], **kw)
+    kw = {"host": "shop.test", "path": "/invoices/{id}", "sources": ["html"], **kw}
+    kw.setdefault("examples", [f"https://{kw['host']}/invoices/1001"])
+    return Endpoint(method="GET", api=True, **kw)
 
 
 @pytest.mark.parametrize("ids", [{"bid": "1001"}, {"userId": "1001"}, {"id": "1001"}, {"orderId": "1001"}])

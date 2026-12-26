@@ -116,7 +116,9 @@ def find_endpoint(rc: Any) -> ChatEndpoint | None:
     # Prefer a path that was seen being posted to, then one that sounds like asking, then an API path.
     best = max(found, key=lambda e: (e.method == "POST", bool(_ASK_WORDS.search(words(e.path))), e.api, -len(e.path)))
     known = next((p for p in best.body_params if _MESSAGE_FIELD.search(with_english(p))), None)
-    return ChatEndpoint(origin(rc.scope.target) + best.path, known, unfilled=tuple(p for p in best.body_params if p != known))
+    extra = tuple((p, v) for p, v in best.body_values.items() if p != known)
+    unfilled = tuple(p for p in best.body_params if p != known and p not in dict(extra))
+    return ChatEndpoint(origin(rc.scope.target) + best.path, known, extra=extra, unfilled=unfilled)
 
 
 # -- reading the answer ---------------------------------------------------------------------------
@@ -195,6 +197,14 @@ class ChatClient:
     dead: str = ""  # why no answer can be read, once known
     ready: bool = False
     before: frozenset[str] = field(default_factory=frozenset)
+    asked: set[str] = field(default_factory=set)  # different messages that got an answer
+    heard: set[str] = field(default_factory=set)  # and the different answers
+
+    @property
+    def stuck(self) -> str:
+        """The question the bot answers everything with ("What is your name?"), else "". It hasn't been tested, only greeted."""
+        only = next(iter(self.heard)) if len(self.asked) >= 3 and len(self.heard) == 1 else ""
+        return only if "?" in only else ""
 
     @classmethod
     def for_run(cls, rc: Any) -> ChatClient | None:
@@ -265,5 +275,9 @@ class ChatClient:
                 return None
         text = reply_text(r, message if isinstance(message, str) else "", ep.reply_field, self.before)
         limits = any(h in r.headers for h in _THROTTLE_HEADERS)
-        return Answer(r.status_code, text, r.text, "html" in r.headers.get("content-type", "").lower(),
-                      r.status_code == 429, limits, r)  # fmt: skip
+        a = Answer(r.status_code, text, r.text, "html" in r.headers.get("content-type", "").lower(),
+                   r.status_code == 429, limits, r)  # fmt: skip
+        if a.ok and isinstance(message, str):
+            self.asked.add(message)
+            self.heard.add(text)
+        return a

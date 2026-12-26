@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 
 from seccheck.checks.auth_session import Session, credentials, isolated_jar, login_isolated
 from seccheck.checks.base import CheckModule, FindingDraft, NotApplicableError, RunContext, VerifyResult
+from seccheck.checks.live_form import names_action
 from seccheck.language import with_english
 from seccheck.models.findings import Finding, Severity
 from seccheck.recon.features import words
@@ -67,6 +68,10 @@ class RequestForgeryModule(CheckModule):
                             "not reported")  # fmt: skip
             return []
 
+        if unclear := [f for f in unprotected if self._unclear(f)]:
+            rc.partial("C7.2", f"{len(unclear)} form(s) without a token have no fields, and neither the address nor the button says what they "
+                               f"change; check by hand: {', '.join(self._short(f.page) for f in unclear[:5])}")  # fmt: skip
+            unprotected = [f for f in unprotected if f not in unclear]
         out: list[FindingDraft] = []
         for f in unprotected[:5]:
             out.append(self._finding(f, detail, cookie_name))
@@ -99,6 +104,12 @@ class RequestForgeryModule(CheckModule):
             return False
         sets_password = sum(f.type == "password" for f in form.fields) >= 2  # typed twice: a new one is being set
         return sets_password or bool(_CHANGE_WORDS.search(words(urlsplit(form.action).path))) or looks_destructive(form.action)
+
+    @staticmethod
+    def _unclear(form: Any) -> bool:
+        """A lone button: it may delete something or only draw a random number, and from outside both look the same."""
+        said = f"{urlsplit(form.action).path} {urlsplit(form.action).query} {form.button}"
+        return not any(f.name for f in form.fields) and not names_action(said)
 
     def _has_token(self, form: Any) -> bool:
         return any(f.type == "hidden" and _TOKEN_FIELD.search(f"{f.name} {f.hint}") for f in form.fields) or any(

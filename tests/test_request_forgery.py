@@ -63,6 +63,18 @@ def test_quiet_when_form_has_a_csrf_token(ctx_factory):
     assert out == [] and "anti-CSRF token" in rc.notes["C7.2"][0]
 
 
+@pytest.mark.parametrize(("action", "button", "reported"), [
+    ("/tools/number", "Generate", False), ("/tools/number", "", False),  # may do anything or nothing: a person has to look
+    ("/tools/number", "Delete my data", True), ("/tools/number", "Obriši", True), ("/account/reset", "Go", True),
+])  # fmt: skip
+def test_lone_button(ctx_factory, action, button, reported):
+    f = form(action=action, fields=())
+    f.button = button
+    out, rc = drive(ctx_factory, sm_with([f], [session_cookie()]))
+    assert bool(out) == reported
+    assert reported or "check by hand: /account" in rc.notes["C7.2"][0]
+
+
 def test_quiet_when_cookie_is_samesite(ctx_factory):
     out, rc = drive(ctx_factory, sm_with([form()], [session_cookie(same_site="Strict")]))
     assert out == [] and "blocks the cross-site request" in rc.notes["C7.2"][0]

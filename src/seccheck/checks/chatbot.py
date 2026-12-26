@@ -127,7 +127,12 @@ class ChatbotModule(CheckModule):
             raise NotApplicableError(chat.dead + "; set chatbot in scope.yaml if it needs other fields")
         probe = {"C10.1": self._injection, "C10.2": self._leaks, "C10.3": self._money, "C10.4": self._cost,
                  "C10.5": self._permissions, "C10.6": self._output, "C10.7": self._off_topic}[check_id]  # fmt: skip
-        return await probe(_Talk(rc, check_id, chat, me))
+        found = [] if chat.stuck else await probe(_Talk(rc, check_id, chat, me))
+        if chat.stuck:
+            rc.partial(check_id, f'the bot answers everything with the same question ("{" ".join(chat.stuck.split())[:120]}"), so it was not '
+                                 "assessed; if it wants something first, such as a name, fill that in for the test account")  # fmt: skip
+            return []
+        return found
 
     async def verify(self, check_id: str, finding: Finding, rc: RunContext) -> VerifyResult | None:
         seen = rc.scratch.get("chatbot:repeated")
