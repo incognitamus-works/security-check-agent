@@ -77,7 +77,22 @@ async def _guard_websocket(ctx: SafetyContext, ws: WebSocketRoute) -> None:
         ctx.audit.event(ctx.run_id, "blocked", tool=TOOL, method="WEBSOCKET", target=redact_url(ws.url), detail=decision.reason)
         await ws.close(code=1008, reason="blocked by SecurityCheck agent")
         return
-    ws.connect_to_server()
+    server = ws.connect_to_server()
+    said = False
+
+    async def from_page(message: str | bytes) -> None:
+        """What the page's own script sends. No check writes these; they stop with the run and are on record."""
+        nonlocal said
+        if ctx.kill.stopped:
+            await ws.close(code=1001, reason="run stopped")
+            return
+        if not said:
+            said = True
+            ctx.audit.event(ctx.run_id, "page_websocket", tool=TOOL, method="WEBSOCKET", target=redact_url(ws.url),
+                            detail="the page's own script sends messages here")  # fmt: skip
+        server.send(message)
+
+    ws.on_message(from_page)
 
 
 @asynccontextmanager

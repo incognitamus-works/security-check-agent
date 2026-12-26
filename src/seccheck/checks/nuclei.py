@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from seccheck.checks._common import fetch, record, target
+from seccheck.checks._common import fetch, may_probe, record, target
 from seccheck.checks.base import CheckModule, FindingDraft, RunContext, VerifyResult
 from seccheck.models.findings import Finding, Severity
 from seccheck.safety.proxy import ScopingProxy
@@ -51,6 +51,14 @@ class NucleiModule(CheckModule):
             return out
         if reason := await dn.unavailable_reason():
             rc.partial(check_id, f"{reason}; version headers checked only")
+            return out
+        if not await may_probe(
+            rc, check_id, target(rc),
+            "Run nuclei's technology and known-vulnerability templates against the site",
+            "Thousands of requests within the run's rate limit and budget. Templates that attack or overload are left "
+            "out, but a firewall may still see a scan and block this computer.",
+        ):  # fmt: skip
+            rc.partial(check_id, "nuclei was not allowed; version headers checked only")
             return out
         results, err = await self._scan(rc, check_id, target(rc))
         if results is None:

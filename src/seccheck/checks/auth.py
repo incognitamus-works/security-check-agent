@@ -270,6 +270,7 @@ class AuthModule(CheckModule):
             risk="Repeated failed logins against a login endpoint; uses a throwaway identifier so no real account is "
                  "locked out.",
             effects=frozenset({Effect.WRITE}), own_test_data=True, reversible=True, repeat=BRUTE_FORCE_ATTEMPTS,
+            intrusive=True,
         )
         if not await rc.gate.authorize(intent):
             return []  # the orchestrator records the skip with the gate's reason

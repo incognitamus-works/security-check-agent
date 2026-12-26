@@ -300,6 +300,13 @@ Order: safety core → test lab → recon and orchestrator → checks from lowes
 - Look for: ways around the safety rules, wrong or missed findings, secrets reaching evidence, logs or reports, errors that are swallowed, code nothing uses, and rules that no test covers.
 - The paused fixes under B17a stay paused. The review may mention them but doesn't start them.
 
+**Review before real testing (2026-12-26):** a second look at what runs without a person's yes. Tests in `tests/test_production_questions.py`.
+- On production the gate now asks before attack-like traffic even if it changes nothing (`ActionIntent.intrusive`, `may_probe`): C1.2 nuclei, C2.1, C2.5, C2.11, C5.1-C5.5, C6.1, C6.2. Staging is unchanged.
+- Checks that vary, repeat or bulk-read GET addresses leave out those that name an action, such as `/approve`, `/cart/add` or `/logout` (`names_an_action`).
+- C5.8, C5.9 and C6.5 no longer pick login, sign-up or checkout forms, and their questions say that a contact form also mails the site's staff.
+- WebSocket messages a page's own script sends in the crawl browser are noted in the audit log and end with the run.
+- **Not covered:** blind (boolean/time-based) SQL injection and SQL injection in POST/JSON bodies, headers and cookies; stored and DOM XSS; forged JWTs; logout ending the session; reset-token reuse and expiry; HTTP request smuggling; insecure deserialization; ReDoS (C6.4) and load tests (C6.8).
+
 **Findings of B18a (done 2026-12-25):** the safety core was read first, then recon, the check modules, the orchestrator and retest, the reports, and the console with its start code. Nine defects were found, all in the safety core, and all fixed with regression tests in `tests/test_review_safety.py` (18 test functions):
 1. **Destructive-URL detection was blind to spelling (`safety/harm.py`).** `looks_destructive` matched whole words only, so `/deleteAccount` (camelCase), `/%64elete` (percent-encoded) and `/removeItem` slipped past. Added `url_words()` (un-escapes up to four times, splits camelCase) and routed `looks_destructive` and the crawler's action-word match through it, so a destructive link in any of those spellings now needs a permit and is not auto-followed.
 2. **Internal-range check missed shared/non-public ranges (`safety/dns.py`).** `is_internal` did not treat CGNAT (`100.64.0.0/10`), NAT64 (`64:ff9b::/96`) or 6to4 embeddings as internal, so a pinned DNS answer in those ranges could reach a LAN host. Added an `_inner_ipv4` helper and the missing ranges.

@@ -44,7 +44,7 @@ from seccheck.language import english_name, english_words
 from seccheck.models.findings import Finding, Severity
 from seccheck.models.scope import Environment
 from seccheck.safety.dns import is_internal
-from seccheck.safety.harm import looks_destructive
+from seccheck.safety.harm import names_an_action
 
 # -- sensitive-field scanner (C8.1 / C8.2) --------------------------------------------------
 MAX_API = 20  # account API endpoints read for C8.1
@@ -196,7 +196,7 @@ class DataExposureModule(CheckModule):
             if e.method not in (None, "GET") or not e.api:
                 continue
             url = _endpoint_url(base, e)
-            if url is None or looks_destructive(url):
+            if url is None or names_an_action(url):
                 continue
             path = urlsplit(url).path
             if path in seen:
@@ -266,7 +266,7 @@ class DataExposureModule(CheckModule):
 
         def add(url: str, label: str) -> None:
             path = urlsplit(url).path
-            if path in seen or looks_destructive(url):
+            if path in seen or names_an_action(url):
                 return
             seen.add(path)
             out.append((url, label))
@@ -426,7 +426,7 @@ class DataExposureModule(CheckModule):
             words = _words(e.path)
             is_export = bool(words & ACCOUNT_EXPORT_WORDS) or (
                 {"account", "profile", "user", "me"} & words and {"export", "download", "data"} & words)
-            if is_export and not looks_destructive(base + e.path):
+            if is_export and not names_an_action(base + e.path):
                 return base + e.path
         return None
 

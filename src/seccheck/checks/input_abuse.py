@@ -57,6 +57,7 @@ from seccheck.checks.live_form import form_extras
 from seccheck.language import answer, with_english
 from seccheck.models.findings import Finding, Severity
 from seccheck.models.scope import Environment
+from seccheck.recon.features import words
 from seccheck.safety import ActionIntent, Effect, OutOfScopeError, tag
 
 if TYPE_CHECKING:
@@ -71,6 +72,14 @@ FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r")
 _HEADER_FIELD = re.compile(r"subject|name|from|reply|title", re.I)
 _RECIPIENT_FIELD = re.compile(r"\b(to|email|recipient|mail|address)\b", re.I)
 _BODY_FIELD = re.compile(r"message|body|comment|text|content|note", re.I)
+_CHECKOUT_WORDS = re.compile(r"\b(checkout|order|payment|cart|basket)\b")
+
+
+def _is_account_form(form) -> bool:  # noqa: ANN001
+    """Signing in or up, a password, or a checkout: never a place to leave a test message or value."""
+    if {"login", "registration", "password_reset", "password_change", "otp", "coupon"} & set(form.kinds):
+        return True
+    return any(x.type == "password" for x in form.fields) or bool(_CHECKOUT_WORDS.search(words(form.action or "")))
 
 # C6.5: how many sends to try, and the response signals that mean the server is rate-limiting them.
 SEND_PROBES_STAGING = 3
@@ -260,6 +269,8 @@ class InputAbuseModule(CheckModule):
             if f.method.upper() != "POST" or not f.action or not f.action.startswith(base):
                 continue
             names = [fld.name for fld in f.fields if fld.name]
+            if _is_account_form(f):
+                continue
             looks_mail = (set(f.kinds) & kinds) or any(_RECIPIENT_FIELD.search(with_english(n)) for n in names)
             if looks_mail and names:
                 return f.action, names
@@ -306,8 +317,8 @@ class InputAbuseModule(CheckModule):
             check_id="C5.8", method="POST", url=url,
             what="Send one message through the site to our own test inbox, with a CRLF Bcc to a second address of "
                  "ours and a marker link in the body",
-            risk="Makes the site send one email. Every recipient is an address we control in the test inbox domain; "
-                 "no mail reaches a real person.",
+            risk="Makes the site send one email. Every address we fill in is our own, but a contact form also mails the "
+                 "site's staff, and what was sent can't be taken back.",
             effects=frozenset({Effect.WRITE, Effect.SEND}), own_test_data=True, reversible=False,
         )  # fmt: skip
         if not await rc.gate.authorize(intent):
@@ -370,6 +381,8 @@ class InputAbuseModule(CheckModule):
         for f in rc.sitemap.forms:
             if f.method.upper() != "POST" or not f.action or not f.action.startswith(base):
                 continue
+            if _is_account_form(f):
+                continue
             field = next((fld.name for fld in f.fields
                           if fld.type in ("text", "textarea", "email", "search") and fld.name), None)  # fmt: skip
             if field:
@@ -393,8 +406,8 @@ class InputAbuseModule(CheckModule):
             what=f"Store a spreadsheet-formula value in the '{field}' field, then download the export to see if it is "
                  "escaped",
             risk="Writes a benign formula string into a field. The formula is inert arithmetic and only evaluates in "
-                 "a spreadsheet the check never opens.",
-            effects=frozenset({Effect.WRITE}), own_test_data=False, reversible=True,
+                 "a spreadsheet the check never opens. It stays stored on the site until someone removes it.",
+            effects=frozenset({Effect.WRITE}), own_test_data=False, reversible=False,
         )  # fmt: skip
         if not await rc.gate.authorize(intent):
             return []
@@ -463,8 +476,8 @@ class InputAbuseModule(CheckModule):
             check_id="C6.5", method="POST", url=url,
             what=f"Trigger the outgoing-message feature {n} times to our own test inbox, to see if repeat sends are "
                  "rate-limited",
-            risk="Makes the site send up to a handful of emails, all to one address we control in the test-inbox "
-                 "domain; no message reaches a real person.",
+            risk=f"Makes the site send up to {n} emails. The address we fill in is our own, but a contact form also mails "
+                 "the site's staff, and what was sent can't be taken back.",
             effects=frozenset({Effect.WRITE, Effect.SEND}), own_test_data=True, reversible=False, repeat=n,
         )  # fmt: skip
         if not await rc.gate.authorize(intent):

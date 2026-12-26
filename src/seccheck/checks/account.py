@@ -256,8 +256,9 @@ class AccountModule(CheckModule):
         intent = ActionIntent(
             check_id="C2.11", method=method, url=url,
             what="Set the test account's password to its current value, with no current-password field",
-            risk="A no-op password change (new value equals the current one) to see if re-authentication is required.",
-            effects=frozenset({Effect.WRITE}), own_test_data=True, reversible=True,
+            risk="Nothing should change, but the site may sign the account out elsewhere or email its owner."
+                 + (" The password travels in the address, so the site's access log will hold it." if method == "GET" else ""),
+            effects=frozenset({Effect.WRITE}), own_test_data=True, reversible=True, intrusive=True,
         )  # fmt: skip
         if not await rc.gate.authorize(intent):
             return None
@@ -456,6 +457,7 @@ class AccountModule(CheckModule):
             what=f"Send {OTP_ATTEMPTS} wrong one-time codes for a throwaway identifier to see if the step throttles",
             risk="Repeated wrong OTP codes against the verify endpoint, for a throwaway ticket, not a real account.",
             effects=frozenset({Effect.WRITE}), own_test_data=True, reversible=True, repeat=OTP_ATTEMPTS,
+            intrusive=True,
         )  # fmt: skip
         if not await rc.gate.authorize(intent):
             return []
